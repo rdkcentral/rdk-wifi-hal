@@ -1619,6 +1619,7 @@ int teardown_mlo_vap(wifi_interface_info_t *interface);
 int setup_mlo_vap(wifi_interface_info_t *interface, wifi_vap_info_t *new_vap_config);
 #endif /* CONFIG_GENERIC_MLO */
 #endif /* defined(CONFIG_IEEE80211BE) && (HOSTAPD_VERSION >= 211) */
+bool is_dfs_channel(wifi_radio_operationParam_t *operationParam);
 #ifdef QCOM_ATH12K_PORT
 void hostapd_wpa_event(void *ctx, enum wpa_event_type event,
     union wpa_event_data *data);
