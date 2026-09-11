@@ -15380,6 +15380,7 @@ int wifi_drv_sta_disassoc(void *priv, const u8 *own_addr, const u8 *addr, u16 re
 #if (HOSTAPD_VERSION >= 211) && !defined(KERNEL_6_6) && !defined(QCOM_ATH12K_PORT)
     int link_id = -1;
 #endif /* HOSTAPD_VERSION >= 211 && !KERNEL_6_6 && !QCOM_ATH12K_PORT */
+    int ret = 0;
 
     interface = (wifi_interface_info_t *)priv;
     vap = &interface->vap_info;
@@ -15405,9 +15406,12 @@ int wifi_drv_sta_disassoc(void *priv, const u8 *own_addr, const u8 *addr, u16 re
         }
     }
 #endif // _PLATFORM_RASPBERRYPI_ || _PLATFORM_BANANAPI_R4_
+
+#ifndef _PLATFORM_BANANAPI_R4_
     if (drv->device_ap_sme) {
         return wifi_sta_remove(interface, addr, 0, reason);
     }
+#endif // _PLATFORM_BANANAPI_R4_
 
     memset(&mgmt, 0, sizeof(mgmt));
     mgmt.frame_control = IEEE80211_FC(WLAN_FC_TYPE_MGMT,
@@ -15417,13 +15421,22 @@ int wifi_drv_sta_disassoc(void *priv, const u8 *own_addr, const u8 *addr, u16 re
     memcpy(mgmt.bssid, own_addr, ETH_ALEN);
     mgmt.u.disassoc.reason_code = host_to_le16(reason);
 #if HOSTAPD_VERSION >= 211
-    return wifi_drv_send_mlme(priv, (u8 *)&mgmt, IEEE80211_HDRLEN + sizeof(mgmt.u.disassoc), 0, 0, NULL, 0, 0, 0, link_id);
+    ret = wifi_drv_send_mlme(priv, (u8 *)&mgmt, IEEE80211_HDRLEN + sizeof(mgmt.u.disassoc), 0, 0, NULL, 0, 0, 0, link_id);
 #elif HOSTAPD_2_10 //2.10
-    return wifi_drv_send_mlme(priv, (u8 *)&mgmt, IEEE80211_HDRLEN + sizeof(mgmt.u.disassoc), 0, 0, NULL, 0, 0, 0);
+    ret = wifi_drv_send_mlme(priv, (u8 *)&mgmt, IEEE80211_HDRLEN + sizeof(mgmt.u.disassoc), 0, 0, NULL, 0, 0, 0);
 #else
-    return wifi_drv_send_mlme(priv, (u8 *) &mgmt, IEEE80211_HDRLEN + sizeof(mgmt.u.disassoc), 0, 0, NULL, 0);
+    ret = wifi_drv_send_mlme(priv, (u8 *) &mgmt, IEEE80211_HDRLEN + sizeof(mgmt.u.disassoc), 0, 0, NULL, 0);
 #endif
-	return 0;
+    wifi_hal_info_print("%s:%d: disassoc frame sent for %s %s\n", __func__, __LINE__, to_mac_str(addr, mac_str), ret ? "failed" : "success");
+#ifdef _PLATFORM_BANANAPI_R4_
+    if (drv->device_ap_sme) {
+        if(ret == 0) {
+            ret = wifi_sta_remove(interface, addr, 0, reason);
+            wifi_hal_info_print("%s:%d: station %s removed %s\n", __func__, __LINE__, to_mac_str(addr, mac_str), ret ? "failed" : "success");
+        }
+    }
+#endif // _PLATFORM_BANANAPI_R4_
+    return ret;
 }
 
 
@@ -15477,7 +15490,7 @@ int wifi_drv_sta_deauth(void *priv, const u8 *own_addr, const u8 *addr, u16 reas
     wifi_driver_data_t *drv;
     struct ieee80211_mgmt mgmt;
     u8 channel;
-    int freq;
+    int freq, ret = 0;
     char country[8];
     mac_addr_str_t mac_str;
 
@@ -15520,9 +15533,12 @@ int wifi_drv_sta_deauth(void *priv, const u8 *own_addr, const u8 *addr, u16 reas
         }
     }
 #endif
+
+#ifndef _PLATFORM_BANANAPI_R4_
     if (drv->device_ap_sme) {
         return wifi_sta_remove(interface, addr, 1, reason);
     }
+#endif // _PLATFORM_BANANAPI_R4_
 
     memset(&mgmt, 0, sizeof(mgmt));
     mgmt.frame_control = IEEE80211_FC(WLAN_FC_TYPE_MGMT,
@@ -15533,13 +15549,22 @@ int wifi_drv_sta_deauth(void *priv, const u8 *own_addr, const u8 *addr, u16 reas
     mgmt.u.deauth.reason_code = host_to_le16(reason);
     wifi_hal_info_print("%s:%d: Send drv mlme: client mac:%s reason_code:%d\n", __func__, __LINE__, to_mac_str(addr, mac_str), reason);
 #if HOSTAPD_VERSION >= 211
-    return wifi_drv_send_mlme(priv, (u8 *)&mgmt, IEEE80211_HDRLEN + sizeof(mgmt.u.deauth), 0, 0, NULL, 0, 0, 0, link_id);
+    ret = wifi_drv_send_mlme(priv, (u8 *)&mgmt, IEEE80211_HDRLEN + sizeof(mgmt.u.deauth), 0, 0, NULL, 0, 0, 0, link_id);
 #elif HOSTAPD_2_10 //2.10
-    return wifi_drv_send_mlme(priv, (u8 *)&mgmt, IEEE80211_HDRLEN + sizeof(mgmt.u.deauth), 0, 0, NULL, 0, 0, 0);
+    ret = wifi_drv_send_mlme(priv, (u8 *)&mgmt, IEEE80211_HDRLEN + sizeof(mgmt.u.deauth), 0, 0, NULL, 0, 0, 0);
 #else
-    return wifi_drv_send_mlme(priv, (u8 *) &mgmt, IEEE80211_HDRLEN + sizeof(mgmt.u.deauth), 0, 0, NULL, 0);
+    ret = wifi_drv_send_mlme(priv, (u8 *) &mgmt, IEEE80211_HDRLEN + sizeof(mgmt.u.deauth), 0, 0, NULL, 0);
 #endif
-    return 0;
+    wifi_hal_info_print("%s:%d: deauth frame sent for %s %s\n", __func__, __LINE__, to_mac_str(addr, mac_str), ret ? "failed" : "success");
+#ifdef _PLATFORM_BANANAPI_R4_
+    if (drv->device_ap_sme) {
+        if(ret == 0) {
+            ret = wifi_sta_remove(interface, addr, 1, reason);
+            wifi_hal_info_print("%s:%d: station %s removed %s\n", __func__, __LINE__, to_mac_str(addr, mac_str), ret ? "failed" : "success");
+        }
+    }
+#endif // _PLATFORM_BANANAPI_R4_
+    return ret;
 }
 
 #if HOSTAPD_VERSION >= 211 //2.11
