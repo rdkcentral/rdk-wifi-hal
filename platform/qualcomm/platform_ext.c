@@ -742,7 +742,7 @@ int platform_get_country_code_default(char *code)
         wifi_hal_error_print("%s:%d: code is NULL\n", __func__, __LINE__);
         return RETURN_ERR;
     }
-#ifdef TARGET_GEMINI7_2
+#ifdef _MERCURY_PRODUCT_REQ_
         strcpy(code, "GR");
 #endif
     return 0;
