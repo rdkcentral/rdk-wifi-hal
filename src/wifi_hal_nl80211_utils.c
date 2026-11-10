@@ -539,6 +539,7 @@ const wifi_driver_info_t  driver_info = {
     platform_set_beacon_prot,
     NULL,
     NULL,
+    NULL,
 #endif
 
 #ifdef BANANA_PI_PORT // for reference device platforms
@@ -574,6 +575,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
     NULL,
     NULL,
 #endif
@@ -613,6 +615,7 @@ const wifi_driver_info_t  driver_info = {
     platform_set_beacon_prot,
     NULL,
     NULL,
+    NULL,
 #endif
 
 #ifdef QCOM_ATH12K_PORT // for Qualcomm based platforms
@@ -650,6 +653,7 @@ const wifi_driver_info_t  driver_info = {
     platform_set_beacon_prot,
     NULL,
     NULL,
+    NULL,
 #endif /* QCOM_ATH12K_PORT */
 
 #if defined(VNTXER5_PORT)
@@ -685,6 +689,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
     NULL,
     NULL,
 #endif
@@ -728,6 +733,7 @@ const wifi_driver_info_t  driver_info = {
 #else
     NULL,
 #endif
+    NULL,
 #endif 
 
 #ifdef TCXB8_PORT // for Broadcom based platforms
@@ -765,6 +771,7 @@ const wifi_driver_info_t  driver_info = {
     platform_set_beacon_prot,
     platform_set_repurposed_bss_profile,
     NULL,
+    NULL,
 #endif
 
 
@@ -801,6 +808,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
     NULL,
     NULL,
 #endif
@@ -849,6 +857,7 @@ const wifi_driver_info_t  driver_info = {
 #else
     NULL,
 #endif
+    NULL,
 #endif
 
 #ifdef SCXER10_PORT // for Broadcom based platforms
@@ -890,6 +899,7 @@ const wifi_driver_info_t  driver_info = {
 #else
     NULL,
 #endif
+    NULL,
 #endif
 
 #ifdef SCXF10_PORT // for Broadcom based platforms
@@ -931,6 +941,7 @@ const wifi_driver_info_t  driver_info = {
 #else
     NULL,
 #endif
+    NULL,
 #endif
 
 #ifdef XER2_PORT // For XER2 Broadcom Platform
@@ -968,6 +979,11 @@ const wifi_driver_info_t  driver_info = {
     platform_set_beacon_prot,
     platform_set_repurposed_bss_profile,
     NULL,
+#ifdef ENABLED_EDPD
+    platform_get_eco_mode,
+#else
+    NULL,
+#endif //ENABLED_EDPD
 #endif
 
 #ifdef CMXB7_PORT
@@ -1003,6 +1019,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
     NULL,
     NULL,
 #endif
@@ -1042,6 +1059,7 @@ const wifi_driver_info_t  driver_info = {
     platform_set_beacon_prot,
     NULL,
     NULL,
+    NULL,
 #endif
 
 #ifdef SKYSR213_PORT // for Broadcom HUB6
@@ -1077,6 +1095,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
     NULL,
     NULL,
 #endif
@@ -1115,8 +1134,8 @@ const wifi_driver_info_t  driver_info = {
     platform_set_beacon_prot,
     NULL,
     NULL,
+    NULL,
 #endif
-    
 };
 
 static struct wifiCountryEnumStrMap wifi_country_map[] =
@@ -4832,6 +4851,11 @@ platform_set_beacon_prot_t get_platform_set_beacon_prot_fn()
 platform_set_repurposed_bss_profile_t get_platform_set_repurposed_bss_profile_fn()
 {
     return driver_info.platform_set_repurposed_bss_profile_fn;
+}
+
+platform_get_eco_mode_t get_platform_get_eco_mode_fn()
+{
+    return driver_info.platform_get_eco_mode_fn;
 }
 
 #ifdef CONFIG_IEEE80211BE
