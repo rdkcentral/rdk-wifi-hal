@@ -1649,35 +1649,6 @@ UINT wifi_freq_to_op_class(UINT freq)
     return op_class;
 }
 
-int platform_update_radio_presence(void)
-{
-    unsigned int index = 0;
-    char file_path[DEFAULT_FILE_PATH_SIZE] = { 0 };
-    wifi_radio_info_t *radio = NULL;
-    radio_interface_mapping_t platform_map_t[IPQ_UD_MAX_NUM_RADIOS];
-
-    get_radio_interface_info_map(platform_map_t);
-
-    wifi_hal_info_print("%s:%d: g_wifi_hal.num_radios %d\n", __func__, __LINE__, g_wifi_hal.num_radios);
-    for (index = 0; index < g_wifi_hal.num_radios; index++)
-    {
-        radio = get_radio_by_rdk_index(index);
-        if (radio == NULL) {
-            wifi_hal_error_print("%s:%d: radio NULL for index %d\n", __func__, __LINE__, index);
-            continue;
-        }
-        snprintf(file_path, sizeof(file_path), "/sys/class/net/%s",
-            platform_map_t[index].interface_name);
-        if (if_file_exists(file_path)) {
-            radio->radio_presence = true;
-        } else {
-            radio->radio_presence = false;
-        }
-        wifi_hal_info_print("%s:%d: Index %d iface %s presence %d\n", __func__, __LINE__, index, platform_map_t[index].interface_name, radio->radio_presence);
-    }
-
-    return 0;
-}
 
 /*
  * Callback used by nl80211_send_and_recv() to extract the TX power level

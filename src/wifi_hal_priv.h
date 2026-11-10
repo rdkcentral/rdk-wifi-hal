@@ -797,7 +797,6 @@ typedef int    (* platform_flags_init_t)(int *flags);
 typedef int    (* platform_get_aid_t)(void* priv, u16* aid, const u8* addr);
 typedef int    (* platform_free_aid_t)(void* priv, u16* aid);
 typedef int    (* platform_sync_done_t)(void* priv);
-typedef int    (* platform_update_radio_presence_t)();
 typedef int    (* platform_set_txpower_t)(void* priv, uint txpower);
 typedef int    (* platform_set_offload_mode_t)(void* priv, uint offload_mode);
 typedef int    (* platform_get_ApAclDeviceNum_t)(int vap_index, uint *acl_count);
@@ -812,6 +811,7 @@ typedef int    (* platform_get_RegDomain_t)(wifi_radio_index_t index, uint *reg_
 typedef int    (* platform_set_beacon_prot_t)(uint apIndex, bool enabled);
 typedef void   (* platform_set_repurposed_bss_profile_t)(wifi_interface_info_t *interface,
     const wifi_vap_info_t *vap);
+typedef int    (* platform_get_eco_mode_t)(unsigned int rdk_radio_index, bool *eco_mode);
 typedef int    (* platform_mld_address_default_t)(UINT vap_index, mac_address_t out_addr);
 
 int wifi_hal_parse_rrm_beacon_rep(wifi_interface_info_t *interface, char *buff,
@@ -889,7 +889,6 @@ typedef struct {
     platform_get_aid_t                platform_get_aid_fn;
     platform_free_aid_t               platform_free_aid_fn;
     platform_sync_done_t              platform_sync_done_fn;
-    platform_update_radio_presence_t  platform_update_radio_presence_fn;
     platform_set_txpower_t            platform_set_txpower_fn;
     platform_set_offload_mode_t       platform_set_offload_mode_fn;
     platform_get_ApAclDeviceNum_t     platform_get_ApAclDeviceNum_fn;
@@ -904,6 +903,7 @@ typedef struct {
     platform_set_beacon_prot_t platform_set_beacon_prot_fn;
     platform_set_repurposed_bss_profile_t platform_set_repurposed_bss_profile_fn;
     platform_mld_address_default_t    platform_mld_address_default_fn;
+    platform_get_eco_mode_t           platform_get_eco_mode_fn;
 } wifi_driver_info_t;
 
 typedef enum bm_sta_rssi_type {
@@ -1433,7 +1433,6 @@ extern int platform_flags_init(int *flags);
 extern int platform_get_aid(void* priv, u16* aid, const u8* addr);
 extern int platform_free_aid(void* priv, u16* aid);
 extern int platform_sync_done(void* priv);
-extern int platform_update_radio_presence(void);
 extern int platform_set_txpower(void* priv, uint txpower);
 extern int platform_get_chanspec_list(unsigned int radioIndex, wifi_channelBandwidth_t bandwidth, const wifi_channels_list_t *channels, char *buff);
 extern int platform_set_acs_exclusion_list(unsigned int radioIndex, char* str);
@@ -1442,6 +1441,7 @@ extern int platform_set_neighbor_report(uint apIndex, uint add, mac_address_t ma
 extern int platform_get_radio_phytemperature(wifi_radio_index_t index, wifi_radioTemperature_t *radioPhyTemperature);
 extern int platform_set_offload_mode(void* priv, uint offload_mode);
 extern int platform_get_radio_caps(wifi_radio_index_t index);
+extern int platform_get_eco_mode(unsigned int rdk_radio_index, bool *eco_mode);
 
 #ifdef CMXB7_PORT
 extern int platform_get_vap_measurements(void *priv, struct intel_vendor_vap_info *vap_info);
@@ -1490,7 +1490,6 @@ platform_flags_init_t               get_platform_flags_init_fn();
 platform_get_aid_t                  get_platform_get_aid_fn();
 platform_free_aid_t                 get_platform_free_aid_fn();
 platform_sync_done_t                get_platform_sync_done_fn();
-platform_update_radio_presence_t    get_platform_update_radio_presence_fn();
 platform_set_txpower_t              get_platform_set_txpower_fn();
 platform_get_ApAclDeviceNum_t get_platform_ApAclDeviceNum_fn();
 platform_get_chanspec_list_t        get_platform_chanspec_list_fn();
@@ -1509,6 +1508,7 @@ platform_mld_address_default_t      get_platform_mld_address_default_fn();
 
 INT get_default_mld_address(UINT vap_index, mac_address_t out_addr);
 #endif /* CONFIG_IEEE80211BE */
+platform_get_eco_mode_t               get_platform_get_eco_mode_fn();
 INT wifi_hal_wps_event(wifi_wps_event_t data);
 INT wifi_hal_get_default_wps_pin(char *pin);
 
