@@ -1549,12 +1549,15 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
             radio->index);
         ret = pre_set_vap_params_fn(index, map);
         if (ret != RETURN_OK) {
+            wifi_hal_error_print("%s:%d: radio index:%d pre-create vap failed rc:%d\n",
+                __func__, __LINE__, index, ret);
             if (repurposed_request) {
                 wifi_hal_error_print("%s:%d: radio index:%d platform pre-create failed:%d\n",
                     __func__, __LINE__, index, ret);
                 return ret;
             }
-            ret = RETURN_OK;
+	    ret = RETURN_OK;
+            return ret;
         }
     }
 
