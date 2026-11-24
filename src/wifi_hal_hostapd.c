@@ -43,6 +43,11 @@
 #define MACF      "%02x:%02x:%02x:%02x:%02x:%02x"
 #define MAC_TO_MACF(addr)    addr[0], addr[1], addr[2], addr[3], addr[4], addr[5]
 #define RADIUS_FALLBACK_TIMER_IN_SECS   12*60*60
+/* Seconds without traffic before hostapd polls an associated station and, when
+ * it does not answer, disassociates it. hostapd's default of 300 s reports a
+ * lost station only after 5.5-6 min. Used only where hostapd runs the
+ * inactivity timer and the driver can poll the station. */
+#define WIFI_HAL_AP_MAX_INACTIVITY_SECS 90
 
 extern const struct wpa_driver_ops g_wpa_driver_nl80211_ops;
 
@@ -1194,6 +1199,14 @@ int update_hostap_bss(wifi_interface_info_t *interface)
     op_param = &radio->oper_param;
 
     conf = &interface->u.ap.conf;
+
+    /* Without the poll an idle station would only be dropped sooner; a driver that runs the
+     * timer itself keeps the default. */
+    if (radio->driver_data.poll_command_supported &&
+        !(g_wifi_hal.platform_flags & PLATFORM_FLAGS_STA_INACTIVITY_TIMER) &&
+        !(radio->driver_data.capa.flags & WPA_DRIVER_FLAGS_INACTIVITY_TIMER)) {
+        conf->ap_max_inactivity = WIFI_HAL_AP_MAX_INACTIVITY_SECS;
+    }
 
 #ifdef CONFIG_IEEE80211BE
     conf->disable_11be = !radio->iconf.ieee80211be;
