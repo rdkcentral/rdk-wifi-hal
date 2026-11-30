@@ -715,18 +715,6 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
     RADIO_INDEX_ASSERT(index);
     NULL_PTR_ASSERT(operationParam);
 
-#if defined(CONFIG_IEEE80211BN) && HOSTAPD_VERSION >= 212 && defined(QCOM_ATH12K_PORT)
-    if (operationParam->npca_enable &&
-        (!(operationParam->variant & WIFI_80211_VARIANT_BN) ||
-            !(operationParam->variant & WIFI_80211_VARIANT_BE) ||
-            operationParam->npca_channel > UINT8_MAX ||
-            operationParam->npca_bitmap > UINT16_MAX)) {
-        wifi_hal_error_print("%s:%d: Invalid NPCA parameters for radio index:%d\n",
-            __func__, __LINE__, index);
-        return WIFI_HAL_INVALID_ARGUMENTS;
-    }
-#endif
-
 #if defined(CONFIG_WIFI_EMULATOR) || defined(CONFIG_WIFI_EMULATOR_EXT_AGENT)
     radio = get_radio_by_rdk_index(index);
     if (radio == NULL) {
@@ -1002,19 +990,21 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
 		radio->oper_param.DFSTimer = operationParam->DFSTimer;
         memcpy(radio->oper_param.channel_map, operationParam->channel_map,
             sizeof(radio->oper_param.channel_map));
-
-#if defined(CONFIG_IEEE80211BN) && HOSTAPD_VERSION >= 212 && defined(QCOM_ATH12K_PORT)
-        radio->oper_param.npca_enable = operationParam->npca_enable;
-        radio->oper_param.npca_channel = operationParam->npca_enable ?
-            operationParam->npca_channel : 0;
-        radio->oper_param.npca_bitmap = operationParam->npca_enable ?
-            operationParam->npca_bitmap : 0;
-        pthread_mutex_lock(&g_wifi_hal.hapd_lock);
-        radio->iconf.npca_enable = radio->oper_param.npca_enable;
-        radio->iconf.npca_primary_channel = (u8)radio->oper_param.npca_channel;
-        radio->iconf.npca_punct_bitmap = (u16)radio->oper_param.npca_bitmap;
-        pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
-#endif
+#ifdef CONFIG_IEEE80211BN
+        radio->oper_param.npca_enable  = operationParam->npca_enable;
+        if (operationParam->npca_enable) {
+            radio->oper_param.npca_channel = operationParam->npca_channel;
+            radio->oper_param.npca_bitmap  = operationParam->npca_bitmap;
+        } else {
+            radio->oper_param.npca_channel = 0;
+            radio->oper_param.npca_bitmap  = 0;
+        }
+      wifi_hal_error_print("%s:  wifi%d npca_enable=%d npca_channel=%u npca_bitmap=0x%x\n",
+      __func__, (int)index,
+      operationParam->npca_enable,
+      operationParam->npca_channel,
+      operationParam->npca_bitmap);
+#endif /* CONFIG_IEEE80211BN */
 
 #ifdef CMXB7_PORT
         if( ((radio->oper_param.band == WIFI_FREQUENCY_5_BAND) || (radio->oper_param.band == WIFI_FREQUENCY_5L_BAND) || (radio->oper_param.band == WIFI_FREQUENCY_5H_BAND))) {
@@ -1055,6 +1045,24 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
 #endif
         if (memcmp((unsigned char *)&radio->oper_param, (unsigned char *)operationParam, sizeof(wifi_radio_operationParam_t)) == 0) {
             if (is_channel_changed) {
+
+#ifdef CONFIG_IEEE80211BN
+                radio->iconf.npca_enable = operationParam->npca_enable ? 1 : 0;
+                if (operationParam->npca_enable) {
+                    radio->iconf.npca_primary_channel =
+                        (u8)operationParam->npca_channel;
+                    radio->iconf.npca_punct_bitmap =
+                        (u16)operationParam->npca_bitmap;
+                } else {
+                    radio->iconf.npca_primary_channel = 0;
+                    radio->iconf.npca_punct_bitmap    = 0;
+                }
+                    wifi_hal_error_print("%s: wifi%d npca_enable=%d npca_channel=%u npca_bitmap=0x%x\n",
+      __func__, (int)index,
+      operationParam->npca_enable,
+      operationParam->npca_channel,
+      operationParam->npca_bitmap);
+#endif /* CONFIG_IEEE80211BN */
                 wifi_hal_dbg_print("%s:%d: Switch channel on radio index:%d\n", __func__, __LINE__,
                     index);
                 if ((ret = nl80211_switch_channel(radio)) == -1) {
@@ -1072,15 +1080,6 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
                         memcpy((unsigned char *)&radio->oper_param,
                             (unsigned char *)old_operationParam,
                             sizeof(wifi_radio_operationParam_t));
-#if defined(CONFIG_IEEE80211BN) && HOSTAPD_VERSION >= 212 && defined(QCOM_ATH12K_PORT)
-                        pthread_mutex_lock(&g_wifi_hal.hapd_lock);
-                        radio->iconf.npca_enable = old_operationParam->npca_enable;
-                        radio->iconf.npca_primary_channel = old_operationParam->npca_enable ?
-                            (u8)old_operationParam->npca_channel : 0;
-                        radio->iconf.npca_punct_bitmap = old_operationParam->npca_enable ?
-                            (u16)old_operationParam->npca_bitmap : 0;
-                        pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
-#endif
 #ifdef BANANA_PI_PORT
                         if (transmit_power_updated) {
                             radio->oper_param.transmitPower = operationParam->transmitPower;
@@ -1115,6 +1114,19 @@ try_hostap_config_update:
         wifi_hal_error_print("%s:%d:Failed to update hostap config params\n", __func__, __LINE__);
         goto reload_config;
     }
+
+#ifdef CONFIG_IEEE80211BN
+    if (radio->configured && radio->oper_param.enable &&
+            radio->oper_param.npca_enable && radio->oper_param.npca_channel != 0 &&
+            old_operationParam != NULL &&
+            (old_operationParam->npca_enable  != radio->oper_param.npca_enable  ||
+             old_operationParam->npca_channel != radio->oper_param.npca_channel ||
+             old_operationParam->npca_bitmap  != radio->oper_param.npca_bitmap)) {
+        wifi_hal_info_print("%s:%d: NPCA params changed, triggering switch channel\n",
+            __func__, __LINE__);
+        nl80211_switch_channel(radio);
+    }
+#endif /* CONFIG_IEEE80211BN */
 
     if (nl80211_update_wiphy(radio) != 0) {
         wifi_hal_error_print("%s:%d:Failed to update radio\n", __func__, __LINE__);
