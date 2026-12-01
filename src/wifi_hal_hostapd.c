@@ -2749,13 +2749,25 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
      }
 #endif /* CONFIG_IEEE80211BE */
 #ifdef CONFIG_IEEE80211BN
-     /* Enable 802.11bn (UHR/Wi-Fi 8) if radio variant includes BE and BN is requested.
-     * 11BN requires 11BE which requires 11AX. */
+     /* Enable 802.11bn (UHR/Wi-Fi 8) when the BN variant is requested. */
      iconf->ieee80211bn = 0;
-     if ((param->variant & WIFI_80211_VARIANT_BN) && (param->variant & WIFI_80211_VARIANT_BE)) {
-         /* Enable 11BN when BE is active; hardware capability check is done
-         * at association time via uhr_capab[].uhr_supported */
+     iconf->npca_enable = 0;
+     iconf->npca_primary_channel = 0;
+     iconf->npca_punct_bitmap = 0;
+     if ((param->variant & WIFI_80211_VARIANT_BN)) {
+     wifi_hal_error_print("%s:%d:  enter bn ieee80211bn enabled for radio %d\n",
+             __func__, __LINE__, radio->index);
+         /* Hardware capability is checked at association time via uhr_capab[]. */
          iconf->ieee80211bn = 1;
+         if (param->npca_enable) {
+            iconf->npca_enable = 1;
+            iconf->npca_primary_channel = (u8)param->npca_channel;
+            iconf->npca_punct_bitmap = (u16)param->npca_bitmap;
+            wifi_hal_info_print("%s:%d: enter in to  NPCA configured for radio %d: "
+                "primary_channel=%u punct_bitmap=0x%04x\n",
+                __func__, __LINE__, radio->index,
+                iconf->npca_primary_channel, iconf->npca_punct_bitmap);
+        }
          wifi_hal_dbg_print("%s:%d: ieee80211bn enabled for radio %d\n",
              __func__, __LINE__, radio->index);
      }

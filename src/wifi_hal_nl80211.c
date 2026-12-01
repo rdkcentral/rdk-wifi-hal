@@ -5273,6 +5273,7 @@ static void phy_info_iftype_copy(struct hostapd_hw_modes *mode,
 #if defined(CONFIG_IEEE80211BN) && HOSTAPD_VERSION >= 212 && defined(QCOM_ATH12K_PORT)
     {
         struct uhr_capabilities *uhr_capab = &mode->uhr_capab[opmode];
+        struct uhr_npca_info *npca_info = &mode->npca_info[opmode];
 
         if (tb[NL80211_BAND_IFTYPE_ATTR_UHR_CAP_MAC] &&
             tb[NL80211_BAND_IFTYPE_ATTR_UHR_CAP_PHY]) {
@@ -5298,7 +5299,26 @@ static void phy_info_iftype_copy(struct hostapd_hw_modes *mode,
                     uhr_capab->mac[0], uhr_capab->phy[0]);
             }
         }
+         if (tb[NL80211_BAND_IFTYPE_ATTR_UHR_CAP_NPCA]) {
+            len = nla_len(tb[NL80211_BAND_IFTYPE_ATTR_UHR_CAP_NPCA]);
+            if (len > (int)sizeof(*npca_info))
+                len = sizeof(*npca_info);
+            os_memcpy(npca_info,
+                nla_data(tb[NL80211_BAND_IFTYPE_ATTR_UHR_CAP_NPCA]),
+                len);
+
+            wifi_hal_error_print("%s:%d: UHR NPCA capability parsed: "
+                "supported=%d min_dur=%u switch_delay=%u switch_back=%u "
+                "init_qsrc=%u moplen=%u\n",
+                __func__, __LINE__, npca_info->npca_supported,
+                npca_info->npca_min_dur_threshold,
+                npca_info->npca_switch_delay,
+                npca_info->npca_switch_back_delay,
+                npca_info->npca_initial_qsrc,
+                npca_info->npca_moplen);
+        }
     }
+
 #endif /* CONFIG_IEEE80211BN && HOSTAPD_VERSION >= 212 && QCOM_ATH12K_PORT */
 }
 
@@ -8958,6 +8978,27 @@ static int nl80211_put_freq_params_device_hal(wifi_driver_data_t *drv,
     return 0;
 }
 
+#ifdef CONFIG_IEEE80211BN
+static int nl80211_put_freq_params_npca(struct nl_msg *msg,
+        const struct hostapd_freq_params *freq)
+{
+    if (freq->npca_freq == 0)
+        return 0;
+
+    wifi_hal_dbg_print("  * npca_freq=%d\n", freq->npca_freq);
+    wifi_hal_dbg_print("  * npca_punct_bitmap=0x%04x\n",
+                       freq->npca_punct_bitmap);
+
+    if (nla_put_u32(msg, NL80211_ATTR_NPCA_PRIMARY_FREQ,
+                    freq->npca_freq) ||
+        nla_put_u32(msg, NL80211_ATTR_NPCA_PUNCT_BITMAP,
+                    freq->npca_punct_bitmap))
+        return -ENOBUFS;
+
+    return 0;
+}
+#endif /* CONFIG_IEEE80211BN */
+
 static int nl80211_put_freq_params_drv(wifi_driver_data_t *drv, struct nl_msg *msg, const struct hostapd_freq_params *freq)
 {
 #ifdef CONFIG_IEEE80211BE
@@ -9082,6 +9123,10 @@ static int nl80211_put_freq_params_drv(wifi_driver_data_t *drv, struct nl_msg *m
                 NL80211_CHAN_NO_HT))
             return -ENOBUFS;
     }
+#ifdef CONFIG_IEEE80211BN
+    if (nl80211_put_freq_params_npca(msg, freq))
+        return -ENOBUFS;
+#endif /* CONFIG_IEEE80211BN */
 
     if (nl80211_put_freq_params_device_hal(drv, msg, freq)) {
         wifi_hal_error_print("Failed to add device parameters\n");
@@ -9246,9 +9291,38 @@ static int fill_csa_params(wifi_radio_info_t *radio, struct csa_settings *csa_se
     csa_settings->freq_params.center_freq1 = freq1;
     csa_settings->freq_params.center_freq2 = 0;
     csa_settings->freq_params.bandwidth = bandwidth;
-
     wifi_hal_dbg_print("%s:%d chan_freq: %d center_freq: %d bandwidth: %d sec_chan_offset: %d\n",
         __func__, __LINE__, freq, freq1, bandwidth, sec_chan_offset);
+#ifdef CONFIG_IEEE80211BN
+    if (radio->iconf.npca_enable && radio->iconf.npca_primary_channel) {
+        wifi_interface_info_t *primary_if = get_primary_interface(radio);
+        int npca_freq;
+
+        if (primary_if) {
+            npca_freq = hostapd_hw_get_freq(&primary_if->u.ap.hapd,
+                radio->iconf.npca_primary_channel);
+            if (npca_freq > 0) {
+                csa_settings->freq_params.npca_freq = npca_freq;
+                csa_settings->freq_params.npca_punct_bitmap =
+                    radio->iconf.npca_punct_bitmap;
+                wifi_hal_info_print("rdk-wifi-hal: %s:%d: NPCA CSA "
+                    "primary_channel=%u npca_freq=%d "
+                    "npca_punct_bitmap=0x%04x\n",
+                    __func__, __LINE__, radio->iconf.npca_primary_channel,
+                    csa_settings->freq_params.npca_freq,
+                    csa_settings->freq_params.npca_punct_bitmap);
+            } else {
+                wifi_hal_error_print("rdk-wifi-hal: %s:%d: NPCA CSA skipped, "
+                    "invalid primary_channel=%u\n",
+                    __func__, __LINE__, radio->iconf.npca_primary_channel);
+            }
+        } else {
+            wifi_hal_error_print("rdk-wifi-hal: %s:%d: NPCA CSA skipped, "
+                "no primary interface on radio\n",
+                __func__, __LINE__);
+        }
+    }
+#endif /* CONFIG_IEEE80211BN */
     return 0;
 }
 
@@ -18676,7 +18750,10 @@ static int nl80211_put_freq_params_hal(
                 NL80211_CHAN_NO_HT))
             return -ENOBUFS;
     }
-
+#ifdef CONFIG_IEEE80211BN
+    if (nl80211_put_freq_params_npca(msg, freq))
+        return -ENOBUFS;
+#endif /* CONFIG_IEEE80211BN */
     if (nl80211_put_freq_params_device_hal(drv, msg, freq)) {
         wifi_hal_error_print("Failed to add device parameters\n");
         return -EINVAL;
@@ -24942,6 +25019,76 @@ int wifi_drv_link_remove(void *priv, enum wpa_driver_if_type type, const char *i
 #endif // BANANA_PI_PORT && CONFIG_GENERIC_MLO
 
 #endif // HOSTAPD_VERSION >= 211
+#ifdef CONFIG_IEEE80211BN
+static int wifi_drv_uhr_mode_update(void *priv, struct uhr_params_link_config *links,
+    int num_links)
+{
+    wifi_interface_info_t *interface = priv;
+    struct nl_msg *msg;
+    struct nlattr *params_attr, *link_attr;
+    int i, ret;
+
+    if (interface == NULL || links == NULL || num_links <= 0) {
+        wifi_hal_error_print("%s:%d: invalid UHR mode update request\n",
+            __func__, __LINE__);
+        return -1;
+    }
+
+    msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0,
+        NL80211_CMD_UHR_MODE_UPDATE);
+    if (msg == NULL)
+        return -1;
+
+    params_attr = nla_nest_start(msg, NL80211_ATTR_UHR_MODE_UPDATE_PARAMS);
+    if (params_attr == NULL)
+        goto fail;
+
+    for (i = 0; i < num_links; i++) {
+        link_attr = nla_nest_start(msg, i + 1);
+        if (link_attr == NULL)
+            goto fail;
+
+        if (nla_put_u8(msg, NL80211_UHR_MODE_UPDATE_ATTR_LINK_ID,
+                (u8)links[i].link_id))
+            goto fail;
+
+        if (links[i].npca_enable &&
+            nla_put_flag(msg, NL80211_UHR_MODE_UPDATE_ATTR_NPCA_ENABLE))
+            goto fail;
+
+        if (links[i].npca_switch_delay &&
+            nla_put_u8(msg,
+                NL80211_UHR_MODE_UPDATE_ATTR_NPCA_SWITCH_DELAY,
+                links[i].npca_switch_delay))
+            goto fail;
+
+        if (links[i].npca_switchback_delay &&
+            nla_put_u8(msg,
+                NL80211_UHR_MODE_UPDATE_ATTR_NPCA_SWITCHBACK_DELAY,
+                links[i].npca_switchback_delay))
+            goto fail;
+
+        nla_nest_end(msg, link_attr);
+    }
+
+    nla_nest_end(msg, params_attr);
+
+    ret = nl80211_send_and_recv(msg, NULL, NULL, NULL, NULL);
+    if (ret != 0) {
+        wifi_hal_error_print("%s:%d: UHR mode update failed ret=%d (%s)\n",
+            __func__, __LINE__, ret, strerror(-ret));
+        return ret;
+    }
+
+    wifi_hal_dbg_print("%s:%d: UHR mode update sent for %d link(s)\n",
+        __func__, __LINE__, num_links);
+    return 0;
+
+fail:
+    nlmsg_free(msg);
+    return -1;
+}
+#endif /* CONFIG_IEEE80211BN */
 
 const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
     .name = "nl80211",
@@ -25142,6 +25289,9 @@ const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
     .get_sta_mlo_info = wifi_drv_get_sta_mlo_info,
 #endif
 #endif // HOSTAPD_VERSION >= 211
+#ifdef CONFIG_IEEE80211BN
+    .uhr_mode_update = wifi_drv_uhr_mode_update,
+#endif /* CONFIG_IEEE80211BN */
 };
 
 #ifdef CONFIG_WIFI_EMULATOR
