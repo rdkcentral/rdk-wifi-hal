@@ -4387,44 +4387,44 @@ static const struct {
     int attr;
     size_t offset;
 } vap_traffic_stats_map[] = {
-    { RDK_VENDOR_ATTR_VAP_INFO_BYTES_SENT, offsetof(wifi_ssidTrafficStats2_t, ssid_BytesSent) },
+    { RDK_VENDOR_ATTR_VAP_INFO_BYTES_SENT,                     offsetof(wifi_ssidTrafficStats2_t, ssid_BytesSent)                },
     { RDK_VENDOR_ATTR_VAP_INFO_BYTES_RECEIVED,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_BytesReceived) },
-    { RDK_VENDOR_ATTR_VAP_INFO_PACKETS_SENT, offsetof(wifi_ssidTrafficStats2_t, ssid_PacketsSent) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_BytesReceived)            },
+    { RDK_VENDOR_ATTR_VAP_INFO_PACKETS_SENT,                   offsetof(wifi_ssidTrafficStats2_t, ssid_PacketsSent)              },
     { RDK_VENDOR_ATTR_VAP_INFO_PACKETS_RECEIVED,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_PacketsReceived) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_PacketsReceived)          },
     { RDK_VENDOR_ATTR_VAP_INFO_RETRANS_COUNT,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_RetransCount) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_RetransCount)             },
     { RDK_VENDOR_ATTR_VAP_INFO_FAILED_RETRANS_COUNT,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_FailedRetransCount) },
-    { RDK_VENDOR_ATTR_VAP_INFO_RETRY_COUNT, offsetof(wifi_ssidTrafficStats2_t, ssid_RetryCount) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_FailedRetransCount)       },
+    { RDK_VENDOR_ATTR_VAP_INFO_RETRY_COUNT,                    offsetof(wifi_ssidTrafficStats2_t, ssid_RetryCount)               },
     { RDK_VENDOR_ATTR_VAP_INFO_MULTIPLE_RETRY_COUNT,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_MultipleRetryCount) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_MultipleRetryCount)       },
     { RDK_VENDOR_ATTR_VAP_INFO_ACK_FAILURE_COUNT,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_ACKFailureCount) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_ACKFailureCount)          },
     { RDK_VENDOR_ATTR_VAP_INFO_AGGREGATED_PACKET_COUNT,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_AggregatedPacketCount) },
-    { RDK_VENDOR_ATTR_VAP_INFO_ERRORS_SENT, offsetof(wifi_ssidTrafficStats2_t, ssid_ErrorsSent) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_AggregatedPacketCount)    },
+    { RDK_VENDOR_ATTR_VAP_INFO_ERRORS_SENT,                    offsetof(wifi_ssidTrafficStats2_t, ssid_ErrorsSent)               },
     { RDK_VENDOR_ATTR_VAP_INFO_ERRORS_RECEIVED,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_ErrorsReceived) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_ErrorsReceived)           },
     { RDK_VENDOR_ATTR_VAP_INFO_UNICAST_PACKETS_SENT,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_UnicastPacketsSent) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_UnicastPacketsSent)       },
     { RDK_VENDOR_ATTR_VAP_INFO_UNICAST_PACKETS_RECEIVED,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_UnicastPacketsReceived) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_UnicastPacketsReceived)   },
     { RDK_VENDOR_ATTR_VAP_INFO_DISCARD_PACKETS_SENT,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_DiscardedPacketsSent) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_DiscardedPacketsSent)     },
     { RDK_VENDOR_ATTR_VAP_INFO_DISCARD_PACKETS_RECEIVED,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_DiscardedPacketsReceived) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_DiscardedPacketsReceived) },
     { RDK_VENDOR_ATTR_VAP_INFO_MULTICAST_PACKETS_SENT,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_MulticastPacketsSent) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_MulticastPacketsSent)     },
     { RDK_VENDOR_ATTR_VAP_INFO_MULTICAST_PACKETS_RECEIVED,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_MulticastPacketsReceived) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_MulticastPacketsReceived) },
     { RDK_VENDOR_ATTR_VAP_INFO_BROADCAST_PACKETS_SENT,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_BroadcastPacketsSent) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_BroadcastPacketsSent)     },
     { RDK_VENDOR_ATTR_VAP_INFO_BROADCAST_PACKETS_RECEIVED,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_BroadcastPacketsRecevied) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_BroadcastPacketsRecevied) },
     { RDK_VENDOR_ATTR_VAP_INFO_UNKNOWN_PROTO_PACKETS_RECEIVED,
-        offsetof(wifi_ssidTrafficStats2_t, ssid_UnknownPacketsReceived) },
+     offsetof(wifi_ssidTrafficStats2_t,                                                           ssid_UnknownPacketsReceived)   },
 };
 
 static int get_vap_traffic_stats_handler(struct nl_msg *msg, void *arg)
@@ -4503,20 +4503,21 @@ static int get_vap_traffic_stats_handler(struct nl_msg *msg, void *arg)
     }
 
     for (i = 0; i < ARRAY_SZ(vap_traffic_stats_map); i++) {
-        *(ULONG *)((char *)ctx->stats + vap_traffic_stats_map[i].offset) =
-            (ULONG)nla_get_u64(tb_vap_info[vap_traffic_stats_map[i].attr]);
+        *(ULONG *)((char *)ctx->stats + vap_traffic_stats_map[i].offset) = (ULONG)nla_get_u64(
+            tb_vap_info[vap_traffic_stats_map[i].attr]);
     }
     ctx->valid = true;
 
-    wifi_hal_stats_dbg_print("%s:%d ssid_BytesSent %lu ssid_BytesReceived %lu ssid_PacketsSent %lu "
+    wifi_hal_stats_dbg_print(
+        "%s:%d ssid_BytesSent %lu ssid_BytesReceived %lu ssid_PacketsSent %lu "
         "ssid_PacketsReceived %lu ssid_ErrorsSent %lu ssid_ErrorsReceived %lu "
         "ssid_RetransCount %lu ssid_RetryCount %lu ssid_UnicastPacketsSent %lu "
         "ssid_MulticastPacketsSent %lu ssid_BroadcastPacketsSent %lu\n",
         __func__, __LINE__, ctx->stats->ssid_BytesSent, ctx->stats->ssid_BytesReceived,
         ctx->stats->ssid_PacketsSent, ctx->stats->ssid_PacketsReceived, ctx->stats->ssid_ErrorsSent,
-        ctx->stats->ssid_ErrorsReceived, ctx->stats->ssid_RetransCount,
-        ctx->stats->ssid_RetryCount, ctx->stats->ssid_UnicastPacketsSent,
-        ctx->stats->ssid_MulticastPacketsSent, ctx->stats->ssid_BroadcastPacketsSent);
+        ctx->stats->ssid_ErrorsReceived, ctx->stats->ssid_RetransCount, ctx->stats->ssid_RetryCount,
+        ctx->stats->ssid_UnicastPacketsSent, ctx->stats->ssid_MulticastPacketsSent,
+        ctx->stats->ssid_BroadcastPacketsSent);
     return NL_SKIP;
 }
 
