@@ -1489,6 +1489,8 @@ int update_hostap_iface(wifi_interface_info_t *interface)
     static const int basic_rates_bg[] = { 10, 20, 55, 110, -1 };
     struct hostapd_hw_modes *mode;
     struct hostapd_rate_data *rate;
+    struct hostapd_rate_data *custom_rates;
+    struct hostapd_rate_data *old_custom_rates;
     unsigned int global_op_class;
     int freq1;
     int cf1;
@@ -1528,11 +1530,19 @@ int update_hostap_iface(wifi_interface_info_t *interface)
         interface->name, vap->u.bss_info.preassoc.basic_data_transmit_rates, vap->u.bss_info.preassoc.supported_data_transmit_rates);
     if ((strlen (vap->u.bss_info.preassoc.basic_data_transmit_rates) > 0) && strcmp(vap->u.bss_info.preassoc.basic_data_transmit_rates, "disabled")) {
         snprintf(basic_buf, sizeof(basic_buf), "%s", vap->u.bss_info.preassoc.basic_data_transmit_rates);
-        convert_string_to_int(&preassoc_basic_rates,basic_buf);
+     if (convert_string_to_int(&preassoc_basic_rates, basic_buf) < 0) {
+         wifi_hal_info_print("%s:%d: Failed to convert basic rates, using defaults\n",
+             __func__, __LINE__);
+         preassoc_basic_rates = NULL;
+     }
     }
     if ((strlen (vap->u.bss_info.preassoc.supported_data_transmit_rates) > 0) && strcmp(vap->u.bss_info.preassoc.supported_data_transmit_rates, "disabled")) {
       snprintf(supp_buf, sizeof(supp_buf), "%s", vap->u.bss_info.preassoc.supported_data_transmit_rates);
-      convert_string_to_int(&preassoc_supp_rates,supp_buf);
+       if (convert_string_to_int(&preassoc_supp_rates, supp_buf) < 0) {
+           wifi_hal_info_print("%s:%d: Failed to convert supported rates, using defaults\n",
+               __func__, __LINE__);
+           preassoc_supp_rates = NULL;
+       }
     }
     
     switch (radio->oper_param.band) {
@@ -1592,11 +1602,8 @@ int update_hostap_iface(wifi_interface_info_t *interface)
     mode = iface->current_mode;
 
     if ((strlen (vap->u.bss_info.preassoc.supported_data_transmit_rates) > 0) && strcmp(vap->u.bss_info.preassoc.supported_data_transmit_rates, "disabled")) {
-        if(iface->current_cac_rates) {
-            os_free(iface->current_cac_rates);
-        }
-        iface->current_cac_rates = os_calloc(mode->num_rates, sizeof(struct hostapd_rate_data));
-        if (!iface->current_cac_rates) {
+        custom_rates = os_calloc(mode->num_rates, sizeof(*custom_rates));
+        if (!custom_rates) {
             wifi_hal_info_print("%s:%d Failed to allocate memory\n",__func__,__LINE__);
             if(preassoc_supp_rates) {
                 os_free(preassoc_supp_rates);
@@ -1608,8 +1615,19 @@ int update_hostap_iface(wifi_interface_info_t *interface)
             }
             return RETURN_ERR;
         }
+        old_custom_rates = iface->current_cac_rates;
+        iface->current_cac_rates = custom_rates;
+        iface->current_rates = iface->current_cac_rates;
+        if (old_custom_rates)
+            os_free(old_custom_rates);
+       /* current_rates must always be valid -- if convert failed and
+        * preassoc_supp_rates is NULL, the rate loop falls back to current_rates */
     }
     else {
+        if (iface->current_cac_rates) {
+            os_free(iface->current_cac_rates);
+            iface->current_cac_rates = NULL;
+        }
         iface->current_rates = radio->rate_data[band];
     }
     wifi_hal_info_print("%s:%d: Interface: %s band: %d mode:%p (%d) has %d rates\n", __func__,
