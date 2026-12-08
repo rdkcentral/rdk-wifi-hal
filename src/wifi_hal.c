@@ -991,19 +991,17 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
         memcpy(radio->oper_param.channel_map, operationParam->channel_map,
             sizeof(radio->oper_param.channel_map));
 #ifdef CONFIG_IEEE80211BN
-        radio->oper_param.npca_enable  = operationParam->npca_enable;
+        radio->oper_param.npca_enable = operationParam->npca_enable;
         if (operationParam->npca_enable) {
             radio->oper_param.npca_channel = operationParam->npca_channel;
-            radio->oper_param.npca_bitmap  = operationParam->npca_bitmap;
+            radio->oper_param.npca_bitmap = operationParam->npca_bitmap;
         } else {
             radio->oper_param.npca_channel = 0;
-            radio->oper_param.npca_bitmap  = 0;
+            radio->oper_param.npca_bitmap = 0;
         }
-      wifi_hal_error_print("%s:  wifi%d npca_enable=%d npca_channel=%u npca_bitmap=0x%x\n",
-      __func__, (int)index,
-      operationParam->npca_enable,
-      operationParam->npca_channel,
-      operationParam->npca_bitmap);
+        wifi_hal_error_print("%s:  wifi%d npca_enable=%d npca_channel=%u npca_bitmap=0x%x\n",
+            __func__, (int)index, operationParam->npca_enable, operationParam->npca_channel,
+            operationParam->npca_bitmap);
 #endif /* CONFIG_IEEE80211BN */
 
 #ifdef CMXB7_PORT
@@ -1049,19 +1047,15 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
 #ifdef CONFIG_IEEE80211BN
                 radio->iconf.npca_enable = operationParam->npca_enable ? 1 : 0;
                 if (operationParam->npca_enable) {
-                    radio->iconf.npca_primary_channel =
-                        (u8)operationParam->npca_channel;
-                    radio->iconf.npca_punct_bitmap =
-                        (u16)operationParam->npca_bitmap;
+                    radio->iconf.npca_primary_channel = (u8)operationParam->npca_channel;
+                    radio->iconf.npca_punct_bitmap = (u16)operationParam->npca_bitmap;
                 } else {
                     radio->iconf.npca_primary_channel = 0;
-                    radio->iconf.npca_punct_bitmap    = 0;
+                    radio->iconf.npca_punct_bitmap = 0;
                 }
-                    wifi_hal_error_print("%s: wifi%d npca_enable=%d npca_channel=%u npca_bitmap=0x%x\n",
-      __func__, (int)index,
-      operationParam->npca_enable,
-      operationParam->npca_channel,
-      operationParam->npca_bitmap);
+                wifi_hal_error_print("%s: wifi%d npca_enable=%d npca_channel=%u npca_bitmap=0x%x\n",
+                    __func__, (int)index, operationParam->npca_enable, operationParam->npca_channel,
+                    operationParam->npca_bitmap);
 #endif /* CONFIG_IEEE80211BN */
                 wifi_hal_dbg_print("%s:%d: Switch channel on radio index:%d\n", __func__, __LINE__,
                     index);
@@ -1116,14 +1110,13 @@ try_hostap_config_update:
     }
 
 #ifdef CONFIG_IEEE80211BN
-    if (radio->configured && radio->oper_param.enable &&
-            radio->oper_param.npca_enable && radio->oper_param.npca_channel != 0 &&
-            old_operationParam != NULL &&
-            (old_operationParam->npca_enable  != radio->oper_param.npca_enable  ||
-             old_operationParam->npca_channel != radio->oper_param.npca_channel ||
-             old_operationParam->npca_bitmap  != radio->oper_param.npca_bitmap)) {
-        wifi_hal_info_print("%s:%d: NPCA params changed, triggering switch channel\n",
-            __func__, __LINE__);
+    if (radio->configured && radio->oper_param.enable && radio->oper_param.npca_enable &&
+        radio->oper_param.npca_channel != 0 && old_operationParam != NULL &&
+        (old_operationParam->npca_enable != radio->oper_param.npca_enable ||
+            old_operationParam->npca_channel != radio->oper_param.npca_channel ||
+            old_operationParam->npca_bitmap != radio->oper_param.npca_bitmap)) {
+        wifi_hal_info_print("%s:%d: NPCA params changed, triggering switch channel\n", __func__,
+            __LINE__);
         nl80211_switch_channel(radio);
     }
 #endif /* CONFIG_IEEE80211BN */
