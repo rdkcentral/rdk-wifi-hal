@@ -1664,8 +1664,8 @@ int platform_get_chanspec_list(unsigned int radioIndex, wifi_channelBandwidth_t 
 /* Stub for MXL platform to resolve build issue. */
 int platform_set_acs_exclusion_list(wifi_radio_index_t index,char *buff)
 {
-    //wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__); 
-    return 0;
+    // wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);
+    return WIFI_HAL_UNSUPPORTED;
 }
 
 int platform_get_vendor_oui (char *vendor_oui, int vendor_oui_len)

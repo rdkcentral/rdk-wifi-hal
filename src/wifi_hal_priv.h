@@ -962,6 +962,20 @@ INT wifi_hal_getRadioVapInfoMap(wifi_radio_index_t index, wifi_vap_info_map_t *m
 INT wifi_hal_setApWpsButtonPush(INT apIndex);
 INT wifi_hal_setApWpsPin(INT ap_index, char *wps_pin);
 INT wifi_hal_setApWpsCancel(INT ap_index);
+/**
+ * @brief Hand the channels the platform ACS must not use to the platform.
+ *
+ * @param[in] wifi_radio_oper_param  channels_per_bandwidth holds the excluded channels,
+ *                                   NULL clears the list
+ * @param[in] radioIndex             radio index
+ *
+ * @return RETURN_OK when the platform took the list. Its ACS is then expected to keep
+ *         to the allowed channels and to move the radio off an operating channel that
+ *         became excluded.
+ * @return WIFI_HAL_UNSUPPORTED when the platform has no ACS exclusion list; the caller
+ *         has to select the channel itself.
+ * @return RETURN_ERR on failure.
+ */
 INT wifi_hal_set_acs_keep_out_chans(wifi_radio_operationParam_t *wifi_radio_oper_param, int radioIndex);
 INT wifi_hal_sendDataFrame(int vap_id, unsigned char *dmac, unsigned char *data_buff, int data_len, BOOL insert_llc, int protocal, int priority);
 #ifdef WIFI_HAL_VERSION_3_PHASE2

@@ -1248,8 +1248,10 @@ int platform_set_acs_exclusion_list(unsigned int radioIndex, char* str)
         nvram_unset(excl_chan_string);
         nvram_commit();
     }
-#endif
     return RETURN_OK;
+#else
+    return WIFI_HAL_UNSUPPORTED;
+#endif
 }
 
 int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
