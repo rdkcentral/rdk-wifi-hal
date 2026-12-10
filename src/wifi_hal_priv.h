@@ -541,6 +541,7 @@ typedef struct wifi_interface_info_t {
     wifi_vap_info_t vap_info;
     bool vap_initialized;
     bool bss_started;
+    bool repurposed_role_involved;
     bool vap_configured; // important flag, flag = true means that hostap is configured for this and
                          // interface is ready to receive 802.11 data frames
     bool bridge_configured;
@@ -810,6 +811,8 @@ typedef int    (* platform_set_dfs_t)(wifi_radio_index_t index, wifi_radio_opera
 typedef int    (* platform_get_radio_caps_t)(wifi_radio_index_t index);
 typedef int    (* platform_get_RegDomain_t)(wifi_radio_index_t index, uint *reg_domain);
 typedef int    (* platform_set_beacon_prot_t)(uint apIndex, bool enabled);
+typedef void   (* platform_set_repurposed_bss_profile_t)(wifi_interface_info_t *interface,
+    const wifi_vap_info_t *vap);
 
 int wifi_hal_parse_rrm_beacon_rep(wifi_interface_info_t *interface, char *buff,
         size_t len, struct rrm_measurement_beacon_report *meas_rep);
@@ -899,6 +902,7 @@ typedef struct {
     platform_get_radio_caps_t         platform_get_radio_caps_fn;
     platform_get_RegDomain_t platform_get_RegDomain_fn;
     platform_set_beacon_prot_t platform_set_beacon_prot_fn;
+    platform_set_repurposed_bss_profile_t platform_set_repurposed_bss_profile_fn;
 } wifi_driver_info_t;
 
 typedef enum bm_sta_rssi_type {
@@ -1278,6 +1282,12 @@ int wifi_drv_send_mlme(void *priv, const u8 *data,
 #endif
 
 BOOL is_wifi_hal_vap_private(UINT ap_index);
+bool is_wifi_hal_vap_hotspot_secure_2g(unsigned int ap_index);
+int get_private_2g_vap_index(void);
+#define WIFI_REPURPOSED_PRIVATE_2G_NAME "private_ssid_2g_compat"
+bool wifi_hal_is_private_2g_target(const wifi_vap_info_t *vap);
+bool wifi_hal_is_repurposed_private_2g(const wifi_vap_info_t *vap);
+bool wifi_hal_repurposed_private_2g_valid(const wifi_vap_info_t *vap);
 BOOL is_wifi_hal_vap_xhs(UINT ap_index);
 BOOL is_wifi_hal_vap_hotspot(UINT ap_index);
 BOOL is_wifi_hal_vap_hotspot_open(UINT ap_index);
@@ -1438,6 +1448,8 @@ extern int platform_get_sta_measurements(void *priv, const u8 *sta_addr, struct 
 extern int platform_set_dfs(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
 extern int platform_get_reg_domain(wifi_radio_index_t radioIndex, UINT *reg_domain);
 extern int platform_set_beacon_prot(uint apIndex, bool isEnabled);
+extern void platform_set_repurposed_bss_profile(wifi_interface_info_t *interface,
+    const wifi_vap_info_t *vap);
 
 #if defined(VNTXER5_PORT)
 INT platform_create_interface_attributes(struct nl_msg **msg_ptr, wifi_radio_info_t *radio,
@@ -1485,6 +1497,7 @@ platform_set_dfs_t                  get_platform_dfs_set_fn();
 platform_get_radio_caps_t           get_platform_get_radio_caps_fn();
 platform_get_RegDomain_t get_platform_get_RegDomain_fn();
 platform_set_beacon_prot_t get_platform_set_beacon_prot_fn();
+platform_set_repurposed_bss_profile_t get_platform_set_repurposed_bss_profile_fn();
 
 INT wifi_hal_wps_event(wifi_wps_event_t data);
 INT wifi_hal_get_default_wps_pin(char *pin);

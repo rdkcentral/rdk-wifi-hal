@@ -122,6 +122,7 @@ static int scan_info_handler(struct nl_msg *msg, void *arg);
 void recv_data_frame(wifi_interface_info_t *interface);
 int wifi_drv_link_add(void *priv, u8 link_id, const u8 *addr, void *bss_ctx);
 
+static void wifi_hal_repurposed_keep_bridge(wifi_interface_info_t *interface);
 static bool is_eapol_m3(uint8_t *data, size_t data_len);
 static bool is_eapol_m4(uint8_t *data, size_t data_len);
 static int  get_eapol_reply_counter(uint8_t *data, size_t data_len);
@@ -2910,6 +2911,13 @@ static void push_eapol_to_char_dev(char *buff, int buflen, struct ieee8023_hdr *
         unsigned char *eapol_tmp_buff = NULL;
 
         eapol_tmp_buff = buff + 14;
+        size_t copiedbytes = (size_t)(t_buff - c_buff);
+        if (copiedbytes > sizeof(c_buff) || len > sizeof(c_buff) - copiedbytes) {
+            wifi_hal_error_print("%s:%d: buffer overflow detected\n", __func__, __LINE__);
+            close(fd_c);
+            fd_c = -1;
+            return;
+        }
 
         memcpy(t_buff, eapol_tmp_buff, len);
 
@@ -3562,6 +3570,10 @@ void recv_link_status()
                 status = true;
             } else {
                 status = false;
+            }
+
+            if (nlmsgHdr->nlmsg_type == RTM_NEWLINK) {
+                wifi_hal_repurposed_keep_bridge(interface);
             }
 
             switch (nlmsgHdr->nlmsg_type) {
@@ -4478,6 +4490,23 @@ int nl80211_set_mac(wifi_interface_info_t *interface)
     return 0;
 }
 
+static bool wifi_hal_repurposed_role_interface(const char *if_name)
+{
+    wifi_interface_info_t *interface;
+    unsigned int i;
+
+    for (i = 0; i < g_wifi_hal.num_radios; i++) {
+        interface = hash_map_get_first(g_wifi_hal.radio_info[i].interface_map);
+        while (interface != NULL) {
+            if (strcmp(interface->name, if_name) == 0) {
+                return interface->repurposed_role_involved;
+            }
+            interface = hash_map_get_next(g_wifi_hal.radio_info[i].interface_map, interface);
+        }
+    }
+    return false;
+}
+
 int nl80211_remove_from_bridge(const char *if_name)
 {
     struct nl_sock *sk;
@@ -4520,7 +4549,8 @@ int nl80211_remove_from_bridge(const char *if_name)
         return -1;
     }
 
-    if (rtnl_link_release(sk, device)) {
+    if ((rtnl_link_get_master(device) != 0 || !wifi_hal_repurposed_role_interface(if_name)) &&
+        rtnl_link_release(sk, device)) {
         wifi_hal_error_print("%s:%d:Unable to release interface:%s \n", __func__, __LINE__, if_name);
         nl_cache_free(link_cache);
         nl_socket_free(sk);
@@ -4556,6 +4586,9 @@ int nl80211_create_bridge(const char *if_name, const char *br_name)
     if (vap_cfg) {
         is_lnf_psk_interface = is_wifi_hal_vap_lnf_psk(vap_cfg->vap_index);
         is_mdu_enabled = vap_cfg->u.bss_info.mdu_enabled;
+        if (wifi_hal_is_repurposed_private_2g(vap_cfg)) {
+            is_hotspot_interface = false;
+        }
     }
 #if defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_) || defined(QCOM_ATH12K_PORT)
     if (strncmp(if_name, "mld", 3) == 0) {
@@ -4587,9 +4620,12 @@ int nl80211_create_bridge(const char *if_name, const char *br_name)
             } else {
                 if (ovs_add_br(br_name) == 0) {
                     if (ovs_br_add_if(br_name, if_name) != 0) {
-                        wifi_hal_error_print("%s:%d adding interface:%s to bridge:%s failed\n",  __func__, __LINE__, if_name, br_name);
+                        wifi_hal_error_print("%s:%d adding interface:%s to bridge:%s failed\n",
+                            __func__, __LINE__, if_name, br_name);
                         return -1;
                     }
+                } else if (wifi_hal_is_repurposed_private_2g(vap_cfg)) {
+                    return -1;
                 }
             }
         }
@@ -4686,6 +4722,48 @@ int nl80211_create_bridge(const char *if_name, const char *br_name)
     nl_socket_free(sk);
 
     return 0;
+}
+
+static void wifi_hal_repurposed_keep_bridge(wifi_interface_info_t *interface)
+{
+    const wifi_vap_info_t *vap = &interface->vap_info;
+    char path[64], link[128], ovs_brname[IFNAMSIZ] = { 0 };
+    const char *master = "";
+    ssize_t len;
+
+    if (!wifi_hal_is_repurposed_private_2g(vap) || !vap->u.bss_info.enabled ||
+        !interface->bss_started || interface->in_reconf || vap->bridge_name[0] == '\0') {
+        return;
+    }
+
+    snprintf(path, sizeof(path), "/sys/class/net/%s/master", interface->name);
+    len = readlink(path, link, sizeof(link) - 1);
+    if (len > 0) {
+        link[len] = '\0';
+        master = strrchr(link, '/');
+        master = (master != NULL) ? master + 1 : link;
+    }
+    if (strcmp(master, vap->bridge_name) == 0) {
+        return;
+    }
+    if (strcmp(master, "ovs-system") == 0 && ovs_if_get_br(ovs_brname, interface->name) == 0 &&
+        strcmp(ovs_brname, vap->bridge_name) == 0) {
+        return;
+    }
+
+    wifi_hal_info_print("%s:%d: interface:%s is not in bridge:%s (master:'%s' ovs bridge:'%s'), "
+        "attaching it again\n", __func__, __LINE__, interface->name, vap->bridge_name, master,
+        ovs_brname);
+    if (master[0] != '\0' && strcmp(master, "ovs-system") != 0 &&
+        nl80211_remove_from_bridge(interface->name) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d: interface:%s failed to leave bridge:%s\n", __func__, __LINE__,
+            interface->name, master);
+        return;
+    }
+    if (nl80211_create_bridge(interface->name, vap->bridge_name) != 0) {
+        wifi_hal_error_print("%s:%d: interface:%s failed to join bridge:%s\n", __func__, __LINE__,
+            interface->name, vap->bridge_name);
+    }
 }
 
 void nl80211_steering_event(UINT steeringgroupIndex, wifi_steering_event_t *event)
@@ -10400,7 +10478,9 @@ int nl80211_create_interface(wifi_radio_info_t *radio, wifi_vap_info_t *vap, wif
                 __func__, __LINE__, intf->name, intf->mld_name);
         }
 #else /* !QCOM_ATH12K_PORT */
-        nl80211_interface_enable(intf->name, true);
+        if (!wifi_hal_is_repurposed_private_2g(vap)) {
+            nl80211_interface_enable(intf->name, true);
+        }
 #endif /* QCOM_ATH12K_PORT */
     }
 
@@ -16230,6 +16310,12 @@ int wifi_drv_hapd_send_eapol(
         return 0;
     }
 
+    if (data_len > sizeof(buff) - sizeof(struct ieee8023_hdr)) {
+        wifi_hal_error_print("%s:%d: eapol payload too large for tx buffer, len=%u\n",
+            __func__, __LINE__, (unsigned int)data_len);
+        return -1;
+    }
+
     eth_hdr = (struct ieee8023_hdr *)buff;
     memcpy(eth_hdr->src, own_addr, sizeof(mac_address_t));
     memcpy(eth_hdr->dest, addr, sizeof(mac_address_t));
@@ -16272,6 +16358,14 @@ int wifi_drv_hapd_send_eapol(
 
             memcpy(t_buff, llc_info, sizeof(llc_info));
             t_buff += sizeof(llc_info);
+            size_t copiedbytes = (size_t)(t_buff - c_buff);
+            if (copiedbytes + data_len > sizeof(c_buff)) {
+                wifi_hal_info_print("%s:%d: emulator buffer overflow: copiedbytes=%u, data_len=%u, max=%u\n",
+                    __func__, __LINE__, (unsigned int)copiedbytes, (unsigned int)data_len, (unsigned int)sizeof(c_buff));
+                close(fd_c);
+                fd_c = -1;
+                return -1;
+            }
 
             memcpy(t_buff, data, len);
 
@@ -18332,11 +18426,19 @@ int set_bss_param(void *priv, struct wpa_driver_ap_params *params)
 static void nl80211_control_port_frame (wifi_interface_info_t* interface, struct nlattr **tb)
 {
     u8 *src_addr;
+    size_t src_addr_len;
     u16 ethertype;
 
     if (!tb[NL80211_ATTR_MAC] ||
             !tb[NL80211_ATTR_FRAME] ||
             !tb[NL80211_ATTR_CONTROL_PORT_ETHERTYPE]) {
+        return;
+    }
+
+    src_addr_len = nla_len(tb[NL80211_ATTR_MAC]);
+    if (src_addr_len < sizeof(mac_address_t)) {
+        wifi_hal_error_print("%s:%d: invalid control-port source MAC len=%u\n",
+            __func__, __LINE__, (unsigned int)src_addr_len);
         return;
     }
 
@@ -18398,11 +18500,16 @@ static void nl80211_control_port_frame (wifi_interface_info_t* interface, struct
                     }
 #endif
                 } else {
+                    size_t eapol_len = nla_len(tb[NL80211_ATTR_FRAME]);
+                    if (eapol_len == 0 || eapol_len > sizeof(interface->u.sta.rx_eapol_buff)) {
+                        wifi_hal_error_print("%s:%d invalid control-port EAPOL len=%u\n", __func__, __LINE__, (unsigned int)eapol_len);
+                        return;
+                    }
+
                     interface->u.sta.pending_rx_eapol = true;
-                    memcpy(interface->u.sta.rx_eapol_buff, nla_data(tb[NL80211_ATTR_FRAME]),
-                        nla_len(tb[NL80211_ATTR_FRAME]));
-                    interface->u.sta.buff_len = nla_len(tb[NL80211_ATTR_FRAME]);
-                    memcpy(interface->u.sta.src_addr, src_addr, strlen((char *)src_addr) + 1);
+                    memcpy(interface->u.sta.rx_eapol_buff, nla_data(tb[NL80211_ATTR_FRAME]), eapol_len);
+                    interface->u.sta.buff_len = (int)eapol_len;
+                    memcpy(interface->u.sta.src_addr, src_addr, sizeof(mac_address_t));
                 }
             }
             break;
