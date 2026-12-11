@@ -80,6 +80,11 @@
 #include "sme.h"
 #endif
 
+#ifdef UWM_EXT_WPS_SUPPORT
+#include "wps_supplicant.h"
+#include <cjson/cJSON.h> // json_open_file() in this header returns cJSON*
+#endif
+
 #ifdef QCOM_ATH12K_PORT
 #include "ap/airtime_policy.h"
 #include "ap/ap_config.h"
@@ -423,6 +428,13 @@ typedef struct {
 #endif /* HOSTAPD_VERSION >= 212 */
 } wifi_driver_data_t;
 
+#if defined(UWM_EXT_WPS_SUPPORT) && defined(BANANA_PI_PORT)
+struct wps_sta_backup {
+    ssid_t ssid;
+    char key[256];
+};
+#endif
+
 typedef struct {
     int     sta_sock_fd;
 
@@ -445,6 +457,10 @@ typedef struct {
     mac_address_t src_addr;
     int buff_len;
     int sta_4addr;
+#if defined(UWM_EXT_WPS_SUPPORT) && defined(BANANA_PI_PORT)
+    /* BH STA credentials saved before WPS re-onboarding clears them, for rollback. */
+    struct wps_sta_backup wps_prev;
+#endif
 } wifi_sta_priv_t;
 
 typedef struct {
@@ -611,6 +627,10 @@ typedef struct wifi_interface_info_t {
 #if defined(CONFIG_IEEE80211BE) && defined(CONFIG_GENERIC_MLO)
     struct sta_mlo_params mlo_params;
 #endif /* CONFIG_IEEE80211BE & CONFIG_GENERIC_MLO */
+#ifdef UWM_EXT_WPS_SUPPORT
+    /* Set while a mesh STA is deliberately dropping its link to run WPS again. */
+    bool wps_sta_reonboard_in_progress;
+#endif
 } wifi_interface_info_t;
 
 #define MAX_RATES   16
@@ -956,6 +976,10 @@ INT wifi_hal_getInterfaceMap(wifi_interface_name_idex_map_t *if_map, unsigned in
     unsigned int *if_map_size);
 INT wifi_hal_getHalCapability(wifi_hal_capability_t *hal);
 INT wifi_hal_sm_deinit(INT vap_index);
+bool is_sta_wps_onboarding_band(wifi_interface_info_t *interface);
+#if defined(UWM_EXT_WPS_SUPPORT) && defined(BANANA_PI_PORT)
+INT abort_sta_wps_reonboard(wifi_interface_info_t *interface, unsigned int event);
+#endif
 INT wifi_hal_connect(INT ap_index, wifi_bss_info_t *bss);
 INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
 INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map);
@@ -1459,7 +1483,7 @@ extern bool (*g_eht_event_notify)(wifi_interface_info_t *interface);
 int platform_set_amsdu_tid(wifi_interface_info_t *interface, uint8_t *amsdu_tid);
 #endif
 
-#if defined(BANANA_PI_PORT) && (HOSTAPD_VERSION >= 211)
+#if defined(CONFIG_WIFI_EMULATOR) || defined(BANANA_PI_PORT)
 extern void supplicant_event(void *ctx, enum wpa_event_type event,
      union wpa_event_data *data);
 #endif
@@ -1497,7 +1521,18 @@ platform_set_repurposed_bss_profile_t get_platform_set_repurposed_bss_profile_fn
 
 INT wifi_hal_wps_event(wifi_wps_event_t data);
 INT wifi_hal_get_default_wps_pin(char *pin);
+#ifdef UWM_EXT_WPS_SUPPORT
+extern void hostapd_wpa_event(void *ctx, enum wpa_event_type event, union wpa_event_data *data);
+INT wifi_wpsStaEvent_callback_register(wifi_wps_sta_event_callback_t callback);
+wifi_wps_sta_event_callback_t wifi_hal_get_wps_sta_event_callback(void);
+cJSON *json_open_file(const char *file_name);
 
+#if defined(BANANA_PI_PORT)
+bool platform_wps_has_backhaul_credentials(void);
+#else
+#define platform_wps_has_backhaul_credentials() (false)
+#endif
+#endif
 
 typedef unsigned long bitmap_type;
 #define BITS_PER_ULONG (sizeof(bitmap_type) * 8)
