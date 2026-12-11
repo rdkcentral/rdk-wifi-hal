@@ -1639,4 +1639,7 @@ void hostapd_wpa_event_global(void *ctx, enum wpa_event_type event,
     union wpa_event_data *data);
 #endif /* QCOM_ATH12K_PORT */
 
+#if defined(_XER2_PRODUCT_REQ_) && defined(ENABLED_EDPD)
+int platform_get_ecomode_nvram(unsigned int rdk_radio_index, bool *eco_mode);
+#endif //defined(_XER2_PRODUCT_REQ_) && defined(ENABLED_EDPD)
 #endif // WIFI_HAL_PRIV_H
