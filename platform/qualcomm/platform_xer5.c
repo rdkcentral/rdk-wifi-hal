@@ -435,8 +435,8 @@ int platform_get_chanspec_list(unsigned int radioIndex, wifi_channelBandwidth_t 
 
 int platform_set_acs_exclusion_list(wifi_radio_index_t index,char *buff)
 {
-    wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);    
-    return 0;
+    wifi_hal_dbg_print("%s:%d \n", __func__, __LINE__);
+    return WIFI_HAL_UNSUPPORTED;
 }
 
 int platform_post_init(wifi_vap_info_map_t *vap_map)

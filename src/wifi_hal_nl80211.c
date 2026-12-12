@@ -22958,7 +22958,7 @@ int wifi_drv_set_acs_exclusion_list(unsigned int radioIndex, char* str)
     if (platform_set_acs_exclusion_list_fn != NULL){
        return platform_set_acs_exclusion_list_fn(radioIndex, str);
     } else {
-        return 0;
+        return WIFI_HAL_UNSUPPORTED;
     }
 }
 
