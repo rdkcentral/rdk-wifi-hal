@@ -22109,7 +22109,7 @@ int wifi_drv_commit(void *priv)
     return 0;
 }
 
-#if defined(CMXB7_PORT) || defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL)
+#if defined(CMXB7_PORT) || defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL) || defined(BANANA_PI_PORT)
 #define WIFI_DFS_CHAN_FIRST  52
 #define WIFI_DFS_CHAN_LAST  144
 #define WIFI_DFS_EVAC_CHAN_5L    44   /* Default evacuation channel for 5/5L band (UNII-1) */
@@ -22152,7 +22152,7 @@ short get_non_dfs_chan(wifi_interface_info_t *interface, u8 *oper_centr_freq_seg
 
     *oper_centr_freq_seg0_idx = 0;
     *oper_centr_freq_seg1_idx = 0;
-    *secondary_channel        = 0;
+    *secondary_channel = 0;
 
     radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
     if (radio == NULL) {
@@ -22180,7 +22180,7 @@ short get_non_dfs_chan(wifi_interface_info_t *interface, u8 *oper_centr_freq_seg
         }
     }
 
-#if HOSTAPD_VERSION >= 210 // 2.10
+#if HOSTAPD_VERSION >= 210
     chan = dfs_get_valid_channel(&interface->u.ap.iface, secondary_channel,
                                     oper_centr_freq_seg0_idx,
                                     oper_centr_freq_seg1_idx,
@@ -22195,9 +22195,10 @@ short get_non_dfs_chan(wifi_interface_info_t *interface, u8 *oper_centr_freq_seg
     wifi_hal_info_print("%s:%d: [DFS]: hostapd selected channel %u\n", __func__, __LINE__, chan->chan);
     return chan->chan;
 }
-#endif /* defined(CMXB7_PORT) || defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL) */
+#endif /* defined(CMXB7_PORT) || defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL) || \
+          defined(BANANA_PI_PORT) */
 
-#if defined(CMXB7_PORT)
+#if defined(CMXB7_PORT) || defined(BANANA_PI_PORT) || defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL)
 //To set a channel in the primary interface of the radio
 int prim_interface_set_freq(wifi_radio_info_t *radio, wifi_interface_info_t *interface, int freq, u8 channel, int sec_chan_offset, int ht_enabled, int bw, int cf1, char *country)
 {
@@ -22274,31 +22275,24 @@ int nl80211_interface_reenable(wifi_radio_info_t *radio, int freq)
     dfs_interface = hash_map_get_first(radio->interface_map);
 
     while(dfs_interface != NULL) {
-        if(dfs_interface->bss_started && !dfs_interface->interface_status) {
-            if(nl80211_interface_enable(dfs_interface->name, true)) {
-                hostapd_set_state(&dfs_interface->u.ap.iface, HAPD_IFACE_DISABLED);
-            } else {
-                hostapd_set_state(&dfs_interface->u.ap.iface, HAPD_IFACE_ENABLED);
-            }
+        if (dfs_interface->vap_info.vap_mode == wifi_vap_mode_ap && (dfs_interface->bss_started == false) && dfs_interface->vap_initialized &&
+                dfs_interface->vap_info.u.bss_info.enabled) {
+            hostapd_set_state(&dfs_interface->u.ap.iface, HAPD_IFACE_ENABLED);
 
             dfs_interface->u.ap.hapd.iface->freq = freq;
-            dfs_interface->u.ap.hapd.reenable_beacon = 1;
+            if (start_bss(dfs_interface) < 0) {
+                wifi_hal_error_print("%s:%d start_bss Failed \n", __func__, __LINE__);
+                return RETURN_ERR;
+            }
+            dfs_interface->bss_started = true;
+
             pthread_mutex_lock(&g_wifi_hal.hapd_lock);
-            if(ieee802_11_update_beacons(&dfs_interface->u.ap.iface)) {
-                wifi_hal_error_print("%s:%d ieee802_11_update_beacons Failed\n", __func__, __LINE__);
+            if (ieee802_11_set_beacon(&dfs_interface->u.ap.hapd)) {
+                wifi_hal_error_print("%s:%d ieee802_11_set_beacon Failed \n", __func__, __LINE__);
+                pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+                return RETURN_ERR;
             }
             pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
-
-            dfs_interface->u.ap.hapd.reenable_beacon = 0;
-            pthread_mutex_lock(&g_wifi_hal.hapd_lock);
-            if(ieee802_11_update_beacons(&dfs_interface->u.ap.iface)) {
-                wifi_hal_error_print("%s:%d ieee802_11_update_beacons Failed for SET_BEACON\n", __func__, __LINE__);
-            }
-            pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
-
-            if(NULL != dfs_interface->u.ap.iface.current_mode) {
-                wifi_hal_error_print("%s:%d current_mode set for interface:%s \n", __FUNCTION__, __LINE__, dfs_interface->name);
-            }
         }
         dfs_interface = hash_map_get_next(radio->interface_map, dfs_interface);
     }
@@ -22306,9 +22300,10 @@ int nl80211_interface_reenable(wifi_radio_info_t *radio, int freq)
 
     return 0;
 }
-#endif /* defined(CMXB7_PORT) */
+#endif /* defined(CMXB7_PORT) || defined(BANANA_PI_PORT) || defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL) */
 
-#if defined(CMXB7_PORT) || defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL) || defined(QCOM_ATH12K_PORT)
+#if defined(CMXB7_PORT) || defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL) || defined(BANANA_PI_PORT) || \
+    defined(QCOM_ATH12K_PORT)
 //To Notify OneWiFi about channel change
 int dfs_chan_change_event(int radio_index, u8 channel, int bw, u8 op_class) {
     wifi_channel_change_event_t radio_channel_param;
@@ -22328,7 +22323,8 @@ int dfs_chan_change_event(int radio_index, u8 channel, int bw, u8 op_class) {
 
     return 0;
 }
-#endif /* CMXB7_PORT || FEATURE_HOSTAP_MGMT_FRAME_CTRL || QCOM_ATH12K_PORT */
+#endif /* CMXB7_PORT || FEATURE_HOSTAP_MGMT_FRAME_CTRL || QCOM_ATH12K_PORT || \
+          defined(BANANA_PI_PORT) */
 
 //To Disable and enable primary interface of the radio
 int reenable_prim_interface(wifi_radio_info_t *radio) {
@@ -22359,13 +22355,14 @@ int reenable_prim_interface(wifi_radio_info_t *radio) {
 //Initiates the call to start CAC. Takes 1 min for CAC to complete
 int nl80211_start_dfs_cac(wifi_radio_info_t *radio)
 {
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(BANANA_PI_PORT)
     wifi_interface_info_t *interface, *dfs_interface;
     int sec_chan_offset = 0, freq = 5180, freq1 = -1;
     char country[8];
     u8 seg0 = 0, seg1 = 0;
     int res = 0;
     wifi_radio_operationParam_t *param, radio_param;
+    int op_class = 0;
 
     param = &radio->oper_param;
     get_coutry_str_from_code(radio->oper_param.countryCode, country);
@@ -22433,14 +22430,20 @@ int nl80211_start_dfs_cac(wifi_radio_info_t *radio)
     dfs_interface = hash_map_get_first(radio->interface_map);
     while(dfs_interface != NULL) {
         if ( dfs_interface->bss_started && dfs_interface->vap_initialized) {
-            nl80211_enable_ap(interface, false);
+            // We cannot disable netdev, so manually bring the other VAPs
+            // to a proper noop state during DFS.
+            dfs_interface->in_reconf = true;
+            res = nl80211_enable_ap(dfs_interface, false);
             pthread_mutex_lock(&g_wifi_hal.hapd_lock);
-            deinit_bss(&interface->u.ap.hapd);
-            if (interface->u.ap.hapd.conf != NULL && interface->u.ap.hapd.conf->ssid.wpa_psk != NULL && !interface->u.ap.hapd.conf->ssid.wpa_psk->next)
-                hostapd_config_clear_wpa_psk(&interface->u.ap.hapd.conf->ssid.wpa_psk);
+            deinit_bss(&dfs_interface->u.ap.hapd);
+            if (dfs_interface->u.ap.hapd.conf != NULL && dfs_interface->u.ap.hapd.conf->ssid.wpa_psk != NULL &&
+                !dfs_interface->u.ap.hapd.conf->ssid.wpa_psk->next) {
+                hostapd_config_clear_wpa_psk(&dfs_interface->u.ap.hapd.conf->ssid.wpa_psk);
+            }
+            dfs_interface->bss_started = false;
             pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+            dfs_interface->in_reconf = false;
 
-            res = nl80211_interface_enable(dfs_interface->name, false);
             if(!res) {
                 hostapd_set_state(&dfs_interface->u.ap.iface, HAPD_IFACE_DISABLED);
                 wifi_hal_info_print("%s:%d interface:%s Disabled for CAC \n",__FUNCTION__, __LINE__, dfs_interface->name);
@@ -22465,6 +22468,13 @@ int nl80211_start_dfs_cac(wifi_radio_info_t *radio)
         nl80211_dfs_cac_started(interface, freq, radio->iconf.ieee80211n, sec_chan_offset, radio->oper_param.channelWidth,
                                 hostapd_get_oper_chwidth(interface->u.ap.hapd.iconf), freq1, 0);
         return RETURN_OK;
+    } else if (res == 1) {
+        wifi_hal_error_print("nl80211-%s:%d CAC is not needed, channel is available \n", __func__,
+            __LINE__);
+        pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+        interface->u.ap.iface.cac_started = 0;
+        pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+        return 1;
     } else {
         wifi_hal_error_print("nl80211-%s:%d hostapd_handle_dfs Failed \n", __func__, __LINE__);
         goto Fail;
@@ -22477,20 +22487,32 @@ Fail:
                                ? radio->dfs_evacuation_channel_width
                                : WIFI_CHANNELBANDWIDTH_80MHZ;
 
-    wifi_hal_info_print("Radio will switch to a new channel %d seg0:%u seg1:%u sec_chan_offset:%d \n", radio_param.channel, seg0, seg1, sec_chan_offset);
-    if( wifi_hal_setRadioOperatingParameters(interface->vap_info.radio_index, &radio_param) ) {
-        wifi_hal_error_print("nl80211-%s:%d wifi_hal_setRadioOperatingParameters Failed \n", __func__, __LINE__);
+    op_class = get_op_class_from_radio_params(&radio_param);
+    if (op_class == -1 ||
+        validate_radio_operation_param(&radio_param) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d: Invalid CAC fallback parameters\n",
+            __func__, __LINE__);
+        return RETURN_ERR;
     }
+    radio_param.operatingClass = op_class;
+    radio->oper_param = radio_param;
 
     pthread_mutex_lock(&g_wifi_hal.hapd_lock);
     interface->u.ap.iface.cac_started = 0;
     pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+    wifi_hal_info_print("Radio will switch to a new channel %d seg0:%u seg1:%u sec_chan_offset:%d \n", radio_param.channel, seg0, seg1, sec_chan_offset);
+    if (set_freq_and_interface_enable(interface, radio) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d  Failed set_freq_and_interface_enable for freq %d\n", __func__, __LINE__, freq);
+        return RETURN_ERR;
+    }
+
 #endif
-    return RETURN_ERR;
+    return RETURN_OK;
 }
 
 int set_freq_and_interface_enable(wifi_interface_info_t *interface, wifi_radio_info_t *radio) {
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(BANANA_PI_PORT) || defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL)
     int sec_chan_offset = 0, freq = 5180, cf1 = 0, ht_enabled = 0;
     char country[8];
 
@@ -22502,10 +22524,16 @@ int set_freq_and_interface_enable(wifi_interface_info_t *interface, wifi_radio_i
     interface->u.ap.hapd.iface->conf->channel = radio->oper_param.channel;
     interface->u.ap.hapd.iface->freq = freq;
 
-    wifi_hal_info_print("%s:%d name:%s freq:%d sec_chan:%d bandwidth:%d chan:%u \n", __func__, __LINE__,
-            interface->name, freq, sec_chan_offset, radio->oper_param.channelWidth, radio->oper_param.channel);
+    wifi_hal_info_print(
+        "%s:%d name:%s freq:%d sec_chan:%d bandwidth:%d chan:%u, cf1:%d, ht_enabled:%d \n",
+        __func__, __LINE__, interface->name, freq, sec_chan_offset, radio->oper_param.channelWidth,
+        radio->oper_param.channel, cf1, ht_enabled);
 
-    update_hostap_config_params(radio);
+    if (update_hostap_config_params(radio) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d: Failed to update hostap config params\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
     if(( prim_interface_set_freq(radio, interface, freq, radio->oper_param.channel, sec_chan_offset, ht_enabled, radio->oper_param.channelWidth, cf1, country) )) {
         wifi_hal_error_print("nl80211-%s:%d prim_interface_set_freq Failed \n", __func__, __LINE__);
         return RETURN_ERR;
@@ -22515,7 +22543,6 @@ int set_freq_and_interface_enable(wifi_interface_info_t *interface, wifi_radio_i
         wifi_hal_error_print("nl80211-%s:%d nl80211_interface_reenable Failed \n", __func__, __LINE__);
         return RETURN_ERR;
     }
-
     dfs_chan_change_event(interface->vap_info.radio_index, radio->oper_param.channel, radio->oper_param.channelWidth, radio->oper_param.operatingClass);
 #endif
     return RETURN_OK;
@@ -22528,7 +22555,7 @@ int nl80211_dfs_cac_started(wifi_interface_info_t *interface, int freq, int ht_e
     wifi_hal_info_print("%s:%d name:%s freq:%d cf1:%d cf2:%d sec_chan:%d bandwidth:%d bw:%d ht_enabled:%d \n", __func__, __LINE__,
                 interface->name, freq, cf1, cf2, sec_chan_offset, bandwidth, bw, ht_enabled);
 
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(BANANA_PI_PORT)
     wifi_device_callbacks_t *callbacks;
     wifi_channel_change_event_t radio_channel_param;
     wifi_radio_info_t *radio =  NULL;
@@ -22561,11 +22588,13 @@ int nl80211_dfs_cac_started(wifi_interface_info_t *interface, int freq, int ht_e
 int nl80211_dfs_radar_cac_aborted(wifi_interface_info_t *interface, int freq, int ht_enabled,
                                int sec_chan_offset, int bandwidth, int bw, int cf1, int cf2)
 {
-#ifdef CMXB7_PORT
-    wifi_radio_info_t *radio;
+#if defined(CMXB7_PORT) || defined(BANANA_PI_PORT)
+    wifi_radio_info_t *radio = NULL;
     wifi_radio_operationParam_t radio_param;
     u8 oper_centr_freq_seg0_idx = 0;
     u8 oper_centr_freq_seg1_idx = 0;
+    int op_class = 0;
+    int ret = RETURN_OK;
 
     sec_chan_offset = 0; freq = 0;
     wifi_hal_info_print("%s:%d name:%s freq:%d cf1:%d cf2:%d sec_chan:%d bandwidth:%d ht_enabled:%d dfs_cac_ms:%u \n", __func__, __LINE__,
@@ -22587,22 +22616,36 @@ int nl80211_dfs_radar_cac_aborted(wifi_interface_info_t *interface, int freq, in
     radio_param.channelWidth = is_valid_evac_width(radio->dfs_evacuation_channel_width)
                                ? radio->dfs_evacuation_channel_width
                                : WIFI_CHANNELBANDWIDTH_80MHZ;
+
+    op_class = get_op_class_from_radio_params(&radio_param);
+    if (op_class == -1 ||
+        validate_radio_operation_param(&radio_param) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d: Invalid CAC fallback parameters\n",
+            __func__, __LINE__);
+        return RETURN_ERR;
+    }
+    radio_param.operatingClass = op_class;
+
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+    interface->u.ap.iface.cac_started = 0;
     interface->u.ap.iface.dfs_cac_ms = 0;
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+    radio->oper_param = radio_param;
 
     wifi_hal_info_print("Radio will switch to a new channel %d seg0:%u seg1:%u sec_chan_offset:%d dfs_cac_ms:%u \n", radio_param.channel, oper_centr_freq_seg0_idx, oper_centr_freq_seg1_idx, sec_chan_offset,
                         interface->u.ap.iface.dfs_cac_ms);
 
-    if( wifi_hal_setRadioOperatingParameters(interface->vap_info.radio_index, &radio_param) ) {
-        wifi_hal_error_print("nl80211-%s:%d wifi_hal_setRadioOperatingParameters Failed \n", __func__, __LINE__);
+    if (set_freq_and_interface_enable(interface, radio) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d: Failed to restore APs after CAC\n",
+            __func__, __LINE__);
+        ret = RETURN_ERR;
     }
-    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
-    interface->u.ap.iface.cac_started = 0;
-    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
 
     if (update_channel_flags() != 0) {
         wifi_hal_error_print("%s:%d update_channel_flags failed \n", __func__, __LINE__);
     }
-
+    return ret;
 #endif
     return 0;
 }
@@ -22611,10 +22654,11 @@ int nl80211_dfs_radar_cac_aborted(wifi_interface_info_t *interface, int freq, in
 int nl80211_dfs_radar_cac_finished(wifi_interface_info_t *interface, int freq, int ht_enabled,
                                int sec_chan_offset, int bandwidth, int bw, int cf1, int cf2)
 {
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(BANANA_PI_PORT)
     wifi_radio_info_t *radio;
     wifi_radio_operationParam_t radio_param;
     u8 channel;
+    int ret = RETURN_OK;
 
     radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
 
@@ -22625,18 +22669,31 @@ int nl80211_dfs_radar_cac_finished(wifi_interface_info_t *interface, int freq, i
     radio_param.channel = channel;
     radio_param.channelWidth = bandwidth;
 
-    if( wifi_hal_setRadioOperatingParameters(interface->vap_info.radio_index, &radio_param) ) {
-        wifi_hal_error_print("nl80211-%s:%d wifi_hal_setRadioOperatingParameters Failed \n", __func__, __LINE__);
+    // Check for surprises, such as puncturing or 80+80, just log the details
+    if (radio->oper_param.channelWidth != bandwidth || radio->oper_param.channel != channel) {
+        wifi_hal_error_print("%s:%d: CAC finished params differ: event ch:%u bw:%d cf1:%d cf2:%d, "
+                             "stored ch:%u bw:%d\n",
+            __func__, __LINE__, channel, bandwidth, cf1, cf2, radio->oper_param.channel,
+            radio->oper_param.channelWidth);
     }
+
     pthread_mutex_lock(&g_wifi_hal.hapd_lock);
     interface->u.ap.iface.cac_started = 0;
     pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
 
+    radio->oper_param = radio_param;
+    if (set_freq_and_interface_enable(interface, radio) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d: Failed to restore APs after CAC\n",
+            __func__, __LINE__);
+        ret = RETURN_ERR;
+    }
+
     if (update_channel_flags() != 0) {
         wifi_hal_error_print("%s:%d update_channel_flags failed \n", __func__, __LINE__);
     }
-#endif
 
+    return ret;
+#endif
     return 0;
 }
 
@@ -22645,7 +22702,7 @@ int nl80211_dfs_radar_cac_finished(wifi_interface_info_t *interface, int freq, i
 int nl80211_dfs_pre_cac_expired (wifi_interface_info_t *interface, int freq, int ht_enabled,
                                int sec_chan_offset, int bandwidth, int bw, int cf1, int cf2)
 {
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(BANANA_PI_PORT)
     if (update_channel_flags() != 0) {
         wifi_hal_error_print("%s:%d update_channel_flags failed \n", __func__, __LINE__);
     }
@@ -22661,7 +22718,7 @@ int nl80211_dfs_nop_finished (wifi_interface_info_t *interface, int freq, int ht
 {
     wifi_hal_info_print("%s:%d name:%s freq:%d cf1:%d cf2:%d sec_chan:%d bandwidth:%d ht_enabled:%d \n", __func__, __LINE__,
                 interface->name, freq, cf1, cf2, sec_chan_offset, bw, ht_enabled);
-#ifdef CMXB7_PORT
+#if defined(CMXB7_PORT) || defined(BANANA_PI_PORT)
     if (update_channel_flags() != 0) {
         wifi_hal_error_print("%s:%d update_channel_flags failed \n", __func__, __LINE__);
     }
@@ -22729,20 +22786,77 @@ static int nl80211_dfs_xle_disconnect_backhaul_sta(wifi_radio_info_t *radio,
 }
 #endif /* XLE_PORT && FEATURE_HOSTAP_MGMT_FRAME_CTRL */
 
+#if defined(CMXB7_PORT) || defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL) || defined(BANANA_PI_PORT)
+static int apply_radio_settings(wifi_radio_info_t *radio)
+{
+    if (update_hostap_config_params(radio) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d:Failed to update hostap config params\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    if (nl80211_update_wiphy(radio) != 0) {
+        wifi_hal_error_print("%s:%d:Failed to update radio\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    return RETURN_OK;
+}
+
+
+static int recover_after_cac(wifi_interface_info_t *interface, wifi_radio_info_t *radio) 
+{
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+    interface->u.ap.iface.cac_started = 0;
+    interface->u.ap.iface.dfs_cac_ms = 0;
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+    if (set_freq_and_interface_enable(interface, radio) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d: Failed to restore APs after CAC\n",
+            __func__, __LINE__);
+
+#if defined(XLE_PORT)
+        wifi_hal_error_print("%s:%d: [DFS-XLE] evacuation channel switch failed for radio=%u\n",
+            __func__, __LINE__, radio->rdk_radio_index);
+#endif
+        return RETURN_ERR;
+    }
+    return RETURN_OK;
+}
+
+static int switch_or_fallback(wifi_radio_info_t *radio)
+{
+    int ret = nl80211_switch_channel(radio);
+
+    if (ret == RETURN_OK) {
+        return RETURN_OK;
+    }
+    if (ret != -EOPNOTSUPP) {
+        return ret;   /* caller decides: -1 => reload, else just restore params */
+    }
+    if (radio->configured && radio->oper_param.enable) {
+        update_hostap_radio_param(radio, &radio->oper_param);
+    }
+    return apply_radio_settings(radio);
+}
+#endif
+
 //When radio is operating in a DFS Channel and radar is detected, this function will switch radio to a Non-DFS Channel
 int nl80211_dfs_radar_detected (wifi_interface_info_t *interface, int freq, int ht_enabled,
                                int sec_chan_offset, int bandwidth, int bw, int cf1, int cf2)
 {
-#if defined(CMXB7_PORT) || defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL)
-    wifi_radio_info_t *radio;
-    wifi_radio_operationParam_t *radio_param = NULL;
+#if defined(CMXB7_PORT) || defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL) || defined(BANANA_PI_PORT)
+    wifi_radio_info_t *radio = NULL;
+    wifi_radio_operationParam_t radio_param = {0};
+    wifi_radio_operationParam_t orig_radio_param = {0};
     u8 oper_centr_freq_seg0_idx = 0;
     u8 oper_centr_freq_seg1_idx = 0;
     int dfs_start = 52, dfs_end = 144;
     u8 orig_chan_width = 0;
     int orig_secondary_chan = 0;
-    int set_params_ret;
-#if defined(XLE_PORT) && defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL)
+    int op_class = 0;
+    int ret = 0;
+    bool cac_recovery = false;
+#if defined(XLE_PORT)
     bool disconnect_pending = false;
     int disconnect_ret;
 #endif /* XLE_PORT && FEATURE_HOSTAP_MGMT_FRAME_CTRL */
@@ -22765,21 +22879,15 @@ int nl80211_dfs_radar_detected (wifi_interface_info_t *interface, int freq, int 
         return 0;
     }
 
-#if defined(CMXB7_PORT)
+#if defined(CMXB7_PORT) || defined(BANANA_PI_PORT)
     if (!interface->u.ap.iface.dfs_cac_ms) {
         return 0;
     }
-#endif /* defined(CMXB7_PORT) */
+#endif /* defined(CMXB7_PORT) || defined(BANANA_PI_PORT) */
 
     radio->radar_detected = true;
 
-    radio_param = (wifi_radio_operationParam_t *)malloc(sizeof(wifi_radio_operationParam_t));;
-    if (radio_param == NULL) {
-        wifi_hal_error_print("%s:%d: malloc failed\n", __func__, __LINE__);
-        return RETURN_ERR;
-    }
-
-#if defined(XLE_PORT) && defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL)
+#if defined(XLE_PORT)
     disconnect_ret = nl80211_dfs_xle_disconnect_backhaul_sta(radio, &disconnect_pending);
     if (disconnect_ret != RETURN_OK) {
         wifi_hal_error_print(
@@ -22790,13 +22898,13 @@ int nl80211_dfs_radar_detected (wifi_interface_info_t *interface, int freq, int 
         wifi_hal_info_print(
             "%s:%d: [DFS-XLE] waiting for confirmed mesh STA disconnect before evacuation\n",
             __func__, __LINE__);
-        free(radio_param);
         return RETURN_OK;
     }
 #endif
 
     pthread_mutex_lock(&g_wifi_hal.hapd_lock);
-    memcpy((unsigned char *)radio_param, (unsigned char *)&radio->oper_param, sizeof(wifi_radio_operationParam_t));
+    memcpy((unsigned char *)&radio_param, (unsigned char *)&radio->oper_param, sizeof(wifi_radio_operationParam_t));
+    memcpy((unsigned char *)&orig_radio_param, (unsigned char *)&radio->oper_param, sizeof(wifi_radio_operationParam_t));
     // downgrade bandwidth since 160MHz may not be available
     if (bandwidth == WIFI_CHANNELBANDWIDTH_160MHZ) {
         orig_chan_width = hostapd_get_oper_chwidth(interface->u.ap.hapd.iconf);
@@ -22805,9 +22913,9 @@ int nl80211_dfs_radar_detected (wifi_interface_info_t *interface, int freq, int 
         interface->u.ap.iface.conf->secondary_channel = get_sec_channel_offset(radio, freq);
     }
 
-    radio_param->channel = get_non_dfs_chan(interface, &oper_centr_freq_seg0_idx,
+    radio_param.channel = get_non_dfs_chan(interface, &oper_centr_freq_seg0_idx,
         &oper_centr_freq_seg1_idx, &sec_chan_offset);
-    radio_param->channelWidth = is_valid_evac_width(radio->dfs_evacuation_channel_width)
+    radio_param.channelWidth = is_valid_evac_width(radio->dfs_evacuation_channel_width)
                                 ? radio->dfs_evacuation_channel_width
                                 : WIFI_CHANNELBANDWIDTH_80MHZ;
 
@@ -22818,42 +22926,53 @@ int nl80211_dfs_radar_detected (wifi_interface_info_t *interface, int freq, int 
     }
     pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
 
-    wifi_hal_info_print("Radio will switch to a new channel %d seg0:%u seg1:%u sec_chan_offset:%d \n", radio_param->channel, oper_centr_freq_seg0_idx, oper_centr_freq_seg1_idx, sec_chan_offset);
-#if defined(XLE_PORT) && defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL)
+    wifi_hal_info_print("Radio will switch to a new channel %d seg0:%u seg1:%u sec_chan_offset:%d \n", radio_param.channel, oper_centr_freq_seg0_idx, oper_centr_freq_seg1_idx, sec_chan_offset);
+#if defined(XLE_PORT)
     wifi_hal_info_print("%s:%d: [DFS-XLE] evacuating radio=%u from channel=%u to channel=%u\n",
         __func__, __LINE__, radio->rdk_radio_index, radio->oper_param.channel,
-        radio_param->channel);
+        radio_param.channel);
 #endif
 
-    set_params_ret = wifi_hal_setRadioOperatingParameters(interface->vap_info.radio_index, radio_param);
-    if (set_params_ret) {
-        wifi_hal_error_print("%s %d wifi_hal_setRadioOperatingParameters failed \n", __FUNCTION__, __LINE__);
-#if defined(XLE_PORT) && defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL)
-        wifi_hal_error_print("%s:%d: [DFS-XLE] evacuation channel switch failed for radio=%u ret=%d\n",
-            __func__, __LINE__, radio->rdk_radio_index, set_params_ret);
-#endif
-        radio->radar_detected = true;
-        if (update_channel_flags() != 0) {
-            wifi_hal_error_print("%s:%d update_channel_flags failed after evacuation failure\n",
-                __func__, __LINE__);
-        }
-        free(radio_param);
-        radio_param = NULL;
+    op_class = get_op_class_from_radio_params(&radio_param);
+    if (op_class == -1 ||
+        validate_radio_operation_param(&radio_param) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d: Invalid CAC fallback parameters\n",
+            __func__, __LINE__);
         return RETURN_ERR;
     }
-#if defined(XLE_PORT) && defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL)
-    wifi_hal_info_print("%s:%d: [DFS-XLE] evacuation channel switch requested successfully for radio=%u\n",
-        __func__, __LINE__, radio->rdk_radio_index);
-#endif
+    radio_param.operatingClass = op_class;
+    memcpy(&radio->oper_param, &radio_param, sizeof(wifi_radio_operationParam_t));
 
-    if (update_channel_flags() != 0) {
-        wifi_hal_error_print("%s:%d update_channel_flags failed \n", __func__, __LINE__);
+    radio->configuration_in_progress = true;
+    cac_recovery = interface->u.ap.iface.cac_started;
+    ret = cac_recovery == true ? recover_after_cac(interface, radio) : switch_or_fallback(radio);
+    if (ret != RETURN_OK) {
+        wifi_hal_error_print("%s:%d: Error recovering after CAC or switching channel ret:%d\n",
+            __func__, __LINE__, ret);
+
+        memcpy(&radio->oper_param, &orig_radio_param, sizeof(orig_radio_param));
+        if (apply_radio_settings(radio) != RETURN_OK) {
+            wifi_hal_error_print("%s:%d: Error reloading old config\n", __func__, __LINE__);
+        }
+        ret = RETURN_ERR;
+    } else {
+#if defined(XLE_PORT)
+        wifi_hal_info_print("%s:%d: [DFS-XLE] evacuation channel switch requested successfully for radio=%u\n",
+            __func__, __LINE__, radio->rdk_radio_index);
+#endif
+        if (cac_recovery == false) {
+            // CAC path already notifies via set_freq
+            dfs_chan_change_event(interface->vap_info.radio_index, radio->oper_param.channel,
+                radio->oper_param.channelWidth, radio->oper_param.operatingClass);
+        }
     }
 
-    dfs_chan_change_event(interface->vap_info.radio_index, radio->oper_param.channel, radio->oper_param.channelWidth, radio->oper_param.operatingClass);
-    free(radio_param);
-    radio_param = NULL;
-#endif /* defined(CMXB7_PORT) || defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL) */  
+    radio->configuration_in_progress = false;
+    if (update_channel_flags() != 0) {
+        wifi_hal_error_print("%s:%d: Failed to refresh channel flags\n", __func__, __LINE__);
+    }
+    return ret;
+#endif /* defined(CMXB7_PORT) || defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL) || defined(BANANA_PI_PORT) */
 
     return RETURN_OK;
 }
