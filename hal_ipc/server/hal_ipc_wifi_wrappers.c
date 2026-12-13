@@ -433,7 +433,8 @@ INT wifi_hal_steering_clientDisconnect( UINT steeringgroupIndex,
       return RETURN_ERR;
     }
     if (client_mac == NULL) {
-        wifi_hal_error_print("%s:%d: NULL client mac for ap index:%d\n", __func__, __LINE__, apIndex);
+        wifi_hal_error_print("%s:%d: NULL client mac for ap index:%d\n", __func__, __LINE__,
+            apIndex);
         return RETURN_ERR;
     }
     if (interface->vap_info.vap_mode != wifi_vap_mode_ap) {
