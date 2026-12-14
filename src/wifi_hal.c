@@ -1393,6 +1393,9 @@ int init_wpa_supplicant(wifi_interface_info_t *interface)
     if (interface->wpa_s.multi_hw_info == NULL) {
         interface->wpa_s.multi_hw_info = wifi_drv_get_multi_hw_info(interface,
             &interface->wpa_s.num_multi_hws);
+        if (interface->wpa_s.multi_hw_info == NULL) {
+            interface->wpa_s.num_multi_hws = 0;
+        }
         for (unsigned int i = 0; i < interface->wpa_s.num_multi_hws; i++) {
             interface->wpa_s.vif_radio_mask |= BIT(interface->wpa_s.multi_hw_info[i].hw_idx);
         }
