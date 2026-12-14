@@ -20,6 +20,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <stddef.h>
 #include <stdbool.h>
 #include <unistd.h>
 #include <signal.h>
@@ -40,11 +41,6 @@
 #include "ap/dfs.h"
 #ifdef CONFIG_WIFI_EMULATOR
 #include "config_supplicant.h"
-#endif
-
-#if defined(BANANA_PI_PORT) && (HOSTAPD_VERSION >= 211)
-extern void supplicant_event(void *ctx, enum wpa_event_type event,
-     union wpa_event_data *data);
 #endif
 
 int no_seq_check(struct nl_msg *msg, void *arg)
@@ -156,7 +152,15 @@ static void nl80211_new_station_event(wifi_interface_info_t *interface, struct n
     event.assoc_info.addr = mac;
     wifi_hal_dbg_print("%s:%d: New station ies_len:%ld, ies:%p\n", __func__, __LINE__, ies_len, ies);
     notify_assoc_data(interface, tb, event);
-    wpa_supplicant_event(&interface->u.ap.hapd, EVENT_ASSOC, &event);
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+    if (interface->vap_info.vap_mode != wifi_vap_mode_ap || is_wifi_hal_vap_mesh_sta(interface->vap_info.vap_index)) {
+#if defined(BANANA_PI_PORT) && (HOSTAPD_VERSION >= 211)
+        supplicant_event(&interface->wpa_s, EVENT_ASSOC, &event);
+#endif
+    } else {
+        wpa_supplicant_event(&interface->u.ap.hapd, EVENT_ASSOC, &event);
+    }
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
 }
 
 static void nl80211_del_station_event(wifi_interface_info_t *interface, struct nlattr **tb)
@@ -179,7 +183,15 @@ static void nl80211_del_station_event(wifi_interface_info_t *interface, struct n
     system(br_buff);
     os_memset(&event, 0, sizeof(event));
     event.disassoc_info.addr = mac;
-    wpa_supplicant_event(&interface->u.ap.hapd, EVENT_DISASSOC, &event);
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+    if (interface->vap_info.vap_mode != wifi_vap_mode_ap || is_wifi_hal_vap_mesh_sta(interface->vap_info.vap_index)) {
+#if defined(BANANA_PI_PORT) && (HOSTAPD_VERSION >= 211)
+        supplicant_event(&interface->wpa_s, EVENT_DISASSOC, &event);
+#endif
+    } else {
+        wpa_supplicant_event(&interface->u.ap.hapd, EVENT_DISASSOC, &event);
+    }
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
     //Remove the station from the bridge, if present
     wifi_hal_configure_sta_4addr_to_bridge(interface, 0);
 }
@@ -213,6 +225,7 @@ static void nl80211_associate_event(wifi_interface_info_t *interface, struct nla
     const struct ieee80211_mgmt *mgmt;
     u16 status = 0;
     size_t len = 0;
+    uint32_t radio_index = 0;
 
     memset(&event, 0, sizeof(event));
     wifi_hal_dbg_print("%s:%d: Enter \n", __func__, __LINE__);
@@ -253,9 +266,12 @@ static void nl80211_associate_event(wifi_interface_info_t *interface, struct nla
     }
 
     if (interface->vap_info.radio_index < MAX_NUM_RADIOS) {
-        wifi_hal_dbg_print("%s:%d: set beacon ie for radio_index:%d\n", __func__,
-            __LINE__, interface->vap_info.radio_index);
-        wifi_ie_info_t *bss_ie = &interface->bss_elem_ie[interface->vap_info.radio_index];
+        wifi_convert_freq_band_to_radio_index(interface->u.sta.backhaul.oper_freq_band,
+            (int *)&radio_index);
+
+        wifi_hal_dbg_print("%s:%d: set beacon ie for radio_index:%d sta radio:%d\n", __func__,
+            __LINE__, interface->vap_info.radio_index, radio_index);
+        wifi_ie_info_t *bss_ie = &interface->bss_elem_ie[radio_index];
         wpa_hexdump(MSG_MSGDUMP, "ASSOC_BSS_IE", bss_ie->buff, bss_ie->buff_len);
         event.assoc_info.beacon_ies = bss_ie->buff;
         event.assoc_info.beacon_ies_len = bss_ie->buff_len;
@@ -321,7 +337,7 @@ static void nl80211_frame_tx_status_event(wifi_interface_info_t *interface, stru
     int sig_dbm = -100;
 #if defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || \
     defined (TCHCBRV2_PORT) || defined(SCXER10_PORT) || defined(VNTXER5_PORT) || \
-    defined (TARGET_GEMINI7_2) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD)
+    defined (_MERCURY_PRODUCT_REQ_) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD) || defined(XER2_PORT)
     int phy_rate = 60;
 #endif
 #ifdef CONFIG_GENERIC_MLO
@@ -356,7 +372,7 @@ static void nl80211_frame_tx_status_event(wifi_interface_info_t *interface, stru
     }
 #if defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || \
     defined(SCXER10_PORT) || defined (TCHCBRV2_PORT) || defined(VNTXER5_PORT) || \
-    defined (TARGET_GEMINI7_2) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD)
+    defined (_MERCURY_PRODUCT_REQ_) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD) || defined(XER2_PORT)
     if (tb[NL80211_ATTR_RX_PHY_RATE_INFO]) {
         phy_rate = nla_get_u32(tb[NL80211_ATTR_RX_PHY_RATE_INFO]);
     }
@@ -477,6 +493,12 @@ static void nl80211_frame_tx_status_event(wifi_interface_info_t *interface, stru
 
         case WLAN_FC_STYPE_DISASSOC:
             mgmt_type = WIFI_MGMT_FRAME_TYPE_DISASSOC;
+            /* A TX status event has no reason attribute, the reason is in the frame. */
+            if (event.tx_status.data_len >=
+                offsetof(struct ieee80211_mgmt, u.disassoc.reason_code) +
+                    sizeof(((struct ieee80211_mgmt *)0)->u.disassoc.reason_code)) {
+                reason = WPA_GET_LE16((const u8 *)&mgmt->u.disassoc.reason_code);
+            }
             wifi_hal_dbg_print("%s:%d: Received disassoc frame from: %s\n", __func__, __LINE__,
                            to_mac_str(sta, sta_mac_str));
             pthread_mutex_lock(&g_wifi_hal.hapd_lock);
@@ -524,6 +546,15 @@ static void nl80211_frame_tx_status_event(wifi_interface_info_t *interface, stru
             }
             if ((attr = tb[NL80211_ATTR_REASON_CODE]) != NULL) {
                 reason = nla_get_u16(attr);
+            } else if (event.tx_status.stype == WLAN_FC_STYPE_DEAUTH &&
+                       event.tx_status.data_len >= offsetof(struct ieee80211_mgmt, u.deauth.reason_code) +
+                                                   sizeof(((struct ieee80211_mgmt *)0)->u.deauth.reason_code)) {
+                /* NL80211_ATTR_REASON_CODE is absent for TX status events (AP-originated
+                 * deauth). Read reason directly from the deauth frame body instead.
+                 * The stype guard is redundant (we are inside case WLAN_FC_STYPE_DEAUTH)
+                 * but makes the union-member selection explicit for static analysis.
+                 * WPA_GET_LE16 reads via u8* and is safe regardless of buffer alignment. */
+                reason = WPA_GET_LE16((const u8 *)&mgmt->u.deauth.reason_code);
             }
             pthread_mutex_lock(&g_wifi_hal.hapd_lock);
             station = ap_get_sta(&interface->u.ap.hapd, sta);
@@ -588,7 +619,7 @@ static void nl80211_frame_tx_status_event(wifi_interface_info_t *interface, stru
 #else
 #if defined(RDK_ONEWIFI) && (defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || \
     defined(XB10_PORT) || defined(SCXER10_PORT) || defined (TCHCBRV2_PORT) || defined(VNTXER5_PORT) || \
-    defined (TARGET_GEMINI7_2) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD))
+    defined (_MERCURY_PRODUCT_REQ_) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD) || defined(XER2_PORT))
             callbacks->mgmt_frame_rx_callback(vap->vap_index, sta, (unsigned char *)event.tx_status.data,
                 event.tx_status.data_len, mgmt_type, dir, sig_dbm, phy_rate, 0);
 #else
@@ -599,7 +630,13 @@ static void nl80211_frame_tx_status_event(wifi_interface_info_t *interface, stru
         }
     }
     pthread_mutex_lock(&g_wifi_hal.hapd_lock);
-    wpa_supplicant_event(&interface->u.ap.hapd, EVENT_TX_STATUS, &event);
+    if (interface->vap_info.vap_mode != wifi_vap_mode_ap || is_wifi_hal_vap_mesh_sta(interface->vap_info.vap_index)) {
+#if defined(BANANA_PI_PORT) && (HOSTAPD_VERSION >= 211)
+        supplicant_event(&interface->wpa_s, EVENT_TX_STATUS, &event);
+#endif
+    } else {
+        wpa_supplicant_event(&interface->u.ap.hapd, EVENT_TX_STATUS, &event);
+    }
     pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
 }
 
@@ -716,14 +753,27 @@ static void nl80211_connect_event(wifi_interface_info_t *interface, struct nlatt
         wifi_hal_dbg_print("%s:%d: req ie attribute absent\n", __func__, __LINE__);
     } else {
         interface->u.sta.assoc_req_len = nla_len(tb[NL80211_ATTR_REQ_IE]);
-        memcpy(assoc_req, nla_data(tb[NL80211_ATTR_REQ_IE]), nla_len(tb[NL80211_ATTR_REQ_IE])); 
-    }
+        if (interface->u.sta.assoc_req_len > sizeof(interface->u.sta.assoc_req)) {
+            wifi_hal_error_print("%s:%d: req IE too large (%u > %u)\n", __func__, __LINE__,
+                interface->u.sta.assoc_req_len, (unsigned int)sizeof(interface->u.sta.assoc_req));
 
+            interface->u.sta.assoc_req_len = 0;
+        } else {
+            memcpy(assoc_req, nla_data(tb[NL80211_ATTR_REQ_IE]), nla_len(tb[NL80211_ATTR_REQ_IE]));
+        }
+    }
     if (tb[NL80211_ATTR_RESP_IE] == NULL) {
         wifi_hal_dbg_print("%s:%d: resp ie attribute absent\n", __func__, __LINE__);
     } else {
         interface->u.sta.assoc_rsp_len = nla_len(tb[NL80211_ATTR_RESP_IE]);
-        memcpy(assoc_rsp, nla_data(tb[NL80211_ATTR_RESP_IE]), nla_len(tb[NL80211_ATTR_RESP_IE])); 
+        if (interface->u.sta.assoc_rsp_len > sizeof(interface->u.sta.assoc_rsp)) {
+            wifi_hal_error_print("%s:%d: resp IE too large (%u > %u)\n", __func__, __LINE__,
+                interface->u.sta.assoc_rsp_len, (unsigned int)sizeof(interface->u.sta.assoc_rsp));
+
+            interface->u.sta.assoc_rsp_len = 0;
+        } else {
+            memcpy(assoc_rsp, nla_data(tb[NL80211_ATTR_RESP_IE]), nla_len(tb[NL80211_ATTR_RESP_IE]));
+        }
     }
 
     if (tb[NL80211_ATTR_TIMED_OUT] == NULL) {
@@ -793,9 +843,43 @@ static void nl80211_disconnect_event(wifi_interface_info_t *interface, struct nl
     wifi_vap_info_t *vap;
     wifi_bss_info_t bss;
     wifi_station_stats_t sta;
+#if defined(XLE_PORT) && defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL)
+    wifi_radio_info_t *radio;
+    wifi_interface_info_t *mgt_interface;
+#endif /* XLE_PORT && FEATURE_HOSTAP_MGMT_FRAME_CTRL */
 
     vap = &interface->vap_info;
     interface->u.sta.state = WPA_DISCONNECTED;
+
+#if defined(XLE_PORT) && defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL)
+    if (interface->vap_info.vap_mode == wifi_vap_mode_sta &&
+        is_wifi_hal_vap_mesh_sta(interface->vap_info.vap_index)) {
+        radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
+        if (radio != NULL && radio->radar_detected) {
+            if (g_wifi_hal.platform_flags & PLATFORM_FLAGS_UPDATE_WIPHY_ON_PRIMARY) {
+                mgt_interface = get_primary_interface(radio);
+            } else {
+                mgt_interface = get_private_vap_interface(radio);
+            }
+
+            radio->radar_detected = false;
+            if (mgt_interface == NULL) {
+                wifi_hal_error_print(
+                    "%s:%d: [DFS-XLE] failed to find AP interface after mesh STA disconnect\n",
+                    __func__, __LINE__);
+            } else {
+                wifi_hal_info_print(
+                    "%s:%d: [DFS-XLE] mesh STA disconnect confirmed; continue evacuation\n",
+                    __func__, __LINE__);
+                nl80211_dfs_radar_detected(mgt_interface, interface->u.sta.backhaul.freq,
+                    radio->iconf.ieee80211n,
+                    get_sec_channel_offset(radio, interface->u.sta.backhaul.freq),
+                    radio->oper_param.channelWidth, 0, interface->u.sta.backhaul.freq, 0);
+            }
+        }
+    }
+#endif /* XLE_PORT && FEATURE_HOSTAP_MGMT_FRAME_CTRL */
+
     callbacks = get_hal_device_callbacks();
 
     if (callbacks->sta_conn_status_callback) {
@@ -960,18 +1044,10 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
         ch_type = nla_get_u32(tb[NL80211_ATTR_WIPHY_CHANNEL_TYPE]);
     }
 
-#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE) && defined(KERNEL_NO_320MHZ_SUPPORT)
-    radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
-    if (radio && radio->oper_param.band == WIFI_FREQUENCY_6_BAND) { 
-        bw = platform_get_bandwidth(interface);
-    } else {
-#endif
+
     if(tb[NL80211_ATTR_CHANNEL_WIDTH]) {
         bw = nla_get_u32(tb[NL80211_ATTR_CHANNEL_WIDTH]);
     }
-#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE) && defined(KERNEL_NO_320MHZ_SUPPORT)
-    }
-#endif
 
     if(tb[NL80211_ATTR_CENTER_FREQ1]) {
         cf1 = nla_get_u32(tb[NL80211_ATTR_CENTER_FREQ1]);
@@ -1121,6 +1197,9 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
             if (interface->beacon_set) {
                 ieee802_11_set_beacon(&interface->u.ap.hapd);
             }
+#if defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL)
+            wifi_hal_update_beacons(interface);
+#endif // FEATURE_HOSTAP_MGMT_FRAME_CTRL
             pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
         }
     }
@@ -1132,7 +1211,7 @@ static void nl80211_ch_switch_notify_event(wifi_interface_info_t *interface, str
     radio->prev_channel = channel;
     radio->prev_channelWidth = l_channel_width;
 
-#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
 /*  XER10-530
     XER10 needs to go through 'wl' commands to enable/disable the EHT.
     It will generate a notify event from driver and the platform EHT function
@@ -1633,6 +1712,84 @@ void nl80211_vendor_event_ltq(wifi_interface_info_t *interface, unsigned int sub
 
 #endif // CMXB7_PORT
 
+/* Broadcom vendor OUI and the subcmd / NLA attributes used by the driver
+ * for the WLC_E_FRAME_DROP_UNENC vendor event.  Kept in sync with
+ * wlan/wl_25.1P1/.../wl_cfgvendor_common.h.
+ */
+#define OUI_BRCM 0x001018
+#define BRCM_VENDOR_EVENT_FRAME_DROP_UNENC 3
+
+enum frame_drop_unenc_attr {
+    FRAME_DROP_UNENC_ATTR_UNSPEC,
+    FRAME_DROP_UNENC_ATTR_STA_MAC,
+    FRAME_DROP_UNENC_ATTR_ETHER_TYPE,
+    FRAME_DROP_UNENC_ATTR_MAX
+};
+
+static void nl80211_handle_frame_drop_unenc(wifi_interface_info_t *interface,
+                                            unsigned char *data, size_t len)
+{
+    wifi_device_callbacks_t *callbacks = get_hal_device_callbacks();
+    wifi_vap_info_t *vap = &interface->vap_info;
+    struct nlattr *tb[FRAME_DROP_UNENC_ATTR_MAX];
+    mac_address_t sta_mac;
+    mac_addr_str_t sta_mac_str;
+    unsigned short ether_type = 0;
+
+    if (callbacks == NULL || callbacks->num_frame_drop_unenc_cbs == 0) {
+        return;
+    }
+
+    if (data == NULL || len == 0) {
+        wifi_hal_error_print("%s:%d: nl80211: FRAME_DROP_UNENC vendor event with no payload\n",
+            __func__, __LINE__);
+        return;
+    }
+
+    if (nla_parse(tb, FRAME_DROP_UNENC_ATTR_MAX - 1, (struct nlattr *)data, (int)len, NULL) < 0) {
+        wifi_hal_error_print("%s:%d: nl80211: FRAME_DROP_UNENC nla_parse failed\n",
+            __func__, __LINE__);
+        return;
+    }
+
+    if (tb[FRAME_DROP_UNENC_ATTR_STA_MAC] == NULL ||
+        nla_len(tb[FRAME_DROP_UNENC_ATTR_STA_MAC]) < (int)sizeof(mac_address_t)) {
+        wifi_hal_error_print("%s:%d: nl80211: FRAME_DROP_UNENC missing STA MAC\n",
+            __func__, __LINE__);
+        return;
+    }
+    memcpy(sta_mac, nla_data(tb[FRAME_DROP_UNENC_ATTR_STA_MAC]), sizeof(mac_address_t));
+
+    if (tb[FRAME_DROP_UNENC_ATTR_ETHER_TYPE] != NULL) {
+        ether_type = nla_get_u16(tb[FRAME_DROP_UNENC_ATTR_ETHER_TYPE]);
+    }
+
+    (void)to_mac_str(sta_mac, sta_mac_str);
+
+    wifi_hal_dbg_print("%s:%d: nl80211: FRAME_DROP_UNENC ap_index=%d sta=%s ethertype=0x%04x\n",
+        __func__, __LINE__, vap->vap_index, sta_mac_str, ether_type);
+
+    for (unsigned int i = 0; i < callbacks->num_frame_drop_unenc_cbs; i++) {
+        if (callbacks->frame_drop_unenc_cb[i] != NULL) {
+            callbacks->frame_drop_unenc_cb[i](vap->vap_index, sta_mac_str, ether_type);
+        }
+    }
+}
+
+static void nl80211_vendor_event_brcm(wifi_interface_info_t *interface, unsigned int subcmd,
+                                      unsigned char *data, size_t len)
+{
+    switch (subcmd) {
+        case BRCM_VENDOR_EVENT_FRAME_DROP_UNENC:
+            nl80211_handle_frame_drop_unenc(interface, data, len);
+            break;
+        default:
+            wifi_hal_dbg_print("%s:%d: nl80211: Ignore unsupported BRCM vendor event %u\n",
+                __func__, __LINE__, subcmd);
+            break;
+    }
+}
+
 static void nl80211_vendor_event(wifi_interface_info_t *interface,
                     struct nlattr **tb)
 {
@@ -1666,6 +1823,9 @@ static void nl80211_vendor_event(wifi_interface_info_t *interface,
         nl80211_vendor_event_ltq(interface, subcmd, data, len);
         break;
 #endif // CMXB7_PORT
+    case OUI_BRCM:
+        nl80211_vendor_event_brcm(interface, subcmd, data, len);
+        break;
     default:
         wifi_hal_dbg_print("%s:%d: nl80211: Ignore unsupported vendor event\n", __func__, __LINE__);
         break;
@@ -1783,6 +1943,51 @@ int process_global_nl80211_event(struct nl_msg *msg, void *arg)
     case NL80211_CMD_SCAN_ABORTED:
         /* Special case for SCAN events - don't drop these event even if the interface is not fully
          * configured */
+#if defined(CONFIG_GENERIC_MLO)
+        /* Only for AP MLD interface when driver does not send LINK_ID, fallback safely.
+         * CAC finished/aborted and STA scans must not be gated on AP scan state. */
+        if (gnlh->cmd != NL80211_CMD_RADAR_DETECT && link_id == NL80211_DRV_LINK_ID_NA &&
+            interface != NULL && interface->vap_info.vap_mode == wifi_vap_mode_ap &&
+            interface->mld_name[0] != '\0') {
+            const wifi_interface_info_t *event_interface = interface;
+
+            wifi_hal_dbg_print("%s:%d: Using MLO fallback path\n",__func__, __LINE__);
+            for (unsigned int i = 0; i < priv->num_radios; i++) {
+                radio = &priv->radio_info[i];
+
+                interface = hash_map_get_first(radio->interface_map);
+                while (interface != NULL) {
+                    /* Process only links of the MLD the event was reported on */
+                    if (strcmp(interface->mld_name, event_interface->mld_name) != 0) {
+                        interface = hash_map_get_next(radio->interface_map, interface);
+                        continue;
+                    }
+
+                    /* If ifindex is present, only process matching interface */
+                    if (ifidx && interface->index != ifidx) {
+                        interface = hash_map_get_next(radio->interface_map, interface);
+                        continue;
+                    }
+
+                    /* get neighbour scan state for the interface */
+                    enum scan_state_type_e nb_scan_state;
+                    pthread_mutex_lock(&interface->scan_state_mutex);
+                    nb_scan_state = interface->scan_state;
+                    pthread_mutex_unlock(&interface->scan_state_mutex);
+                    /* Only process interfaces actively involved in scan */
+                    if (nb_scan_state == WIFI_SCAN_STATE_STARTED) {
+                        wifi_hal_dbg_print("%s:%d: SCAN processing for %s for event %d\n", __func__, __LINE__, interface->name, gnlh->cmd);
+                        do_process_drv_event(interface, gnlh->cmd, tb);
+                    }
+
+                    interface = hash_map_get_next(radio->interface_map, interface);
+                }
+            }
+
+            return NL_SKIP;
+        }
+#endif /* CONFIG_GENERIC_MLO */
+
         if (interface != NULL) {
             wifi_hal_dbg_print("%s:%d: event registered - processing for %s event %d\n", __func__,
                 __LINE__, interface->name, gnlh->cmd);
