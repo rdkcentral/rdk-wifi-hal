@@ -21,7 +21,7 @@
 #include "wifi_hal.h"
 #define MAX_EMU_NEIGHBOR_AP_COUNT 64
 
-#if defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT)
+#if defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(XER2_PORT)
 #include "typedefs.h"
 #include "bcmwifi_channels.h"
 #endif
@@ -41,20 +41,23 @@
 
 #include <sys/stat.h>
 #if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXF10_PORT) || \
-    defined(RDKB_ONE_WIFI_PROD)
+    defined(RDKB_ONE_WIFI_PROD) ||                                                              \
+    ((defined(SCXER10_PORT) || defined(SKYSR213_PORT)) &&                                       \
+        (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)))
 #include <rdk_nl80211_hal.h>
 #include <sys/mman.h>
 #include <fcntl.h>
 #include <semaphore.h>
 #include <stdint.h>
 #include <unistd.h>
-#elif defined(SCXER10_PORT) || defined(TCHCBRV2_PORT)
+#elif (defined(SCXER10_PORT) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))) || defined(TCHCBRV2_PORT)
 #include <rdk_nl80211_hal.h>
 #endif /* TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXF10_PORT || TCHCBRV2_PORT ||
           RDKB_ONE_WIFI_PROD */
 
 #if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || \
-    defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD)
+    defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD) || \
+    defined(XER2_PORT)
 #undef ENABLE
 #undef BW_20MHZ
 #undef BW_40MHZ
@@ -64,23 +67,19 @@
 #define wpa_ptk _wpa_ptk
 #define wpa_gtk _wpa_gtk
 #define mld_link_info _mld_link_info
-#if defined(SCXER10_PORT)
+#if defined(SCXER10_PORT) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
 #include <wifi-include/wlioctl.h>
-#elif defined(SKYSR213_PORT) || defined(SCXF10_PORT)
+#elif defined(SKYSR213_PORT) || defined(SCXF10_PORT) || (defined(SCXER10_PORT) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)))
 #include <wlioctl.h>
 #else
 #include <wifi/wlioctl.h>
 #endif
 #endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT || TCHCBRV2_PORT || SKYSR213_PORT || SCXF10_PORT || RDKB_ONE_WIFI_PROD
 
+/* For XER10 and XF10, MLO_ENAB is defined in CFLAGS in recipe appends */
 #if defined(CONFIG_IEEE80211BE) && defined(XB10_PORT)
 #define MLO_ENAB 1
 #endif
-
-#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
-static bool l_eht_set = false;
-static int l_eht_interface_count = 0;
-bool (*g_eht_event_notify)(wifi_interface_info_t *interface) = NULL;
 
 /*
 If include secure_wrapper.h, will need to convert other system calls with v_secure_system calls
@@ -90,18 +89,17 @@ int v_secure_system(const char *command, ...);
 FILE *v_secure_popen(const char *direction, const char *command, ...);
 int v_secure_pclose(FILE *);
 
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
+static bool l_eht_set = false;
+static int l_eht_interface_count = 0;
+bool (*g_eht_event_notify)(wifi_interface_info_t *interface) = NULL;
+
 static bool platform_radio_state(wifi_radio_index_t index);
 static bool platform_is_eht_enabled(wifi_radio_index_t index);
 static bool platform_set_eht_hal_callback(wifi_interface_info_t *interface);
 static void platform_wait_for_eht(void);
 static void platform_create_bss_states_string(wifi_radio_index_t index, char *cmd, size_t size);
 static void platform_set_eht(wifi_radio_index_t index, bool enable);
-#if defined(KERNEL_NO_320MHZ_SUPPORT)
-static void platform_csa_to_chanspec(struct csa_settings *settings, char *chspec);
-static bool platform_is_same_chanspec(wifi_radio_index_t index, char *new_chanspec);
-static enum nl80211_chan_width bandwidth_str_to_nl80211_width(char *bandwidth);
-static enum nl80211_chan_width platform_get_chanspec_bandwidth(char *chanspec);
-#endif
 #endif
 
 #define BUFFER_LENGTH_WIFIDB 256
@@ -128,7 +126,7 @@ static wl_runtime_params_t g_wl_runtime_params[] = {
 };
 
 #if defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL)
-#if defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT)
+#if defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT) || defined(XER2_PORT)
 static bool needs_conf_mbssid_num_frames(int radio_index, int *mbssid_num_frames);
 #endif
 static bool needs_conf_split_assoc_req(uint vap_index, int hostap_mgt_frame_ctrl, int *assoc_ctrl);
@@ -146,6 +144,11 @@ static int enable_echo_feature_and_power_control_configs(void);
 int platform_set_ecomode_for_radio(const int wl_idx, const bool eco_pwr_down);
 int platform_set_gpio_config_for_ecomode(const int wl_idx, const bool eco_pwr_down);
 #endif // defined (ENABLED_EDPD)
+
+#ifdef CONFIG_IEEE80211BE
+static void nvram_update_wl_mlo_config(unsigned int radio_index, int mld_link_id,
+    int *nvram_changed);
+#endif
 
 #ifndef NEWPLATFORM_PORT
 static char const *bss_nvifname[] = {
@@ -193,7 +196,7 @@ static int get_ccspwifiagent_interface_name_from_vap_index(unsigned int vap_inde
 }
 #endif
 
-#if defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT)
+#if defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(XER2_PORT)
 unsigned int convert_channelBandwidth_to_bcmwifibandwidth(wifi_channelBandwidth_t chanWidth)
 {
     switch(chanWidth)
@@ -532,7 +535,7 @@ static bool platform_down_reqd(wifi_radio_index_t r_index, wifi_vap_info_map_t *
     bool reqd = false;
 
     /* Check all params that require down for the given radio */
-#if defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT)
+#if defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT) || defined(XER2_PORT)
         reqd |= needs_conf_mbssid_num_frames(r_index, &ctrl);
         if (reqd)
             return reqd;
@@ -652,7 +655,11 @@ int platform_bss_up(int vap_index, bool up)
 int platform_mlo_init(void)
 {
     int i;
+#if defined(SCXER10_PORT) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0))
+    char *value = nvram_kget("wl_mlo_config");
+#else
     char *value = nvram_get("wl_mlo_config");
+#endif
 
     mlo_radio_cnt = mlo_radio_map = 0;
     mlo_MAP = mlo_init_map = -1;
@@ -1111,7 +1118,7 @@ static int set_dfs_mode(int radio_index, int enable)
 
 int platform_get_chanspec_list(unsigned int radioIndex, wifi_channelBandwidth_t bandwidth, const wifi_channels_list_t *chanlist, char* buff)
 {
-#if defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT)
+#if defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(XER2_PORT)
     unsigned int bw = convert_channelBandwidth_to_bcmwifibandwidth(bandwidth);
     unsigned int band = convert_radioindex_to_bcmband(radioIndex);
     if(bw != UINT_MAX && band != UINT_MAX)
@@ -1128,7 +1135,7 @@ int platform_get_chanspec_list(unsigned int radioIndex, wifi_channelBandwidth_t 
 
 int platform_set_acs_exclusion_list(unsigned int radioIndex, char* str)
 {
-#if defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT)
+#if defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(XER2_PORT)
     char excl_chan_string[20];
     snprintf(excl_chan_string,sizeof(excl_chan_string),"wl%u_acs_excl_chans",radioIndex);
     if(str != NULL)
@@ -1206,6 +1213,14 @@ int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationPa
     wifi_radio_info_t *radio;
     bool is_radio_apply_required = false;
 
+#if defined(ENABLED_EDPD) && defined(MLO_ENAB)
+    wifi_interface_info_t *interface;
+    wifi_vap_info_t *vap;
+    int nvram_changed = 0;
+    wifi_mld_common_info_t *mld_conf;
+    wifi_radio_info_t *radio_info;
+#endif // MLO_ENAB && ENABLED_EDPD
+
     radio = get_radio_by_rdk_index(index);
     if (radio == NULL) {
         wifi_hal_dbg_print("%s:%d:Could not find radio index:%d\n", __func__, __LINE__, index);
@@ -1226,6 +1241,37 @@ int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationPa
         if (ret != RETURN_OK) {
            wifi_hal_dbg_print("%s:%d: Failed to enable ECO mode for radio index:%d\n", __func__, __LINE__, index);
         }
+
+#ifdef MLO_ENAB
+        radio_info = get_radio_by_rdk_index(index);
+        if (radio_info == NULL) {
+            wifi_hal_error_print("%s:%d: radio for radio index:%d not found\n", __func__, __LINE__, index);
+            return RETURN_ERR;
+        }
+
+        interface = get_private_vap_interface(radio_info);
+        if (interface == NULL) {
+            wifi_hal_error_print("%s:%d: unable to get private vap for radio index : %d\n",
+                __func__, __LINE__, index);
+            return RETURN_ERR;
+        }
+
+        vap = &interface->vap_info;
+
+        nvram_update_wl_mlo_config(vap->radio_index, -1, &nvram_changed);
+
+        if (nvram_changed & USER_NVRAM_CHANGED) {
+            wifi_hal_info_print("%s:%d nvram was changed => nvram_commit()\n", __func__, __LINE__);
+            nvram_commit();
+        }
+
+#if defined(SCXF10_PORT) || defined(SCXER10_PORT)
+		if (nvram_changed & KERNEL_NVRAM_CHANGED) {
+			wifi_hal_info_print("%s:%d kernel nvram was changed => nvram_kcommit()\n", __func__, __LINE__);
+			nvram_kcommit();
+		}
+#endif//(SCXF10_PORT) || defined(SCXER10_PORT)
+#endif//MLO_ENAB
 
 #ifdef _SR213_PRODUCT_REQ_
         //Disconnect the GPIO
@@ -1253,6 +1299,40 @@ int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationPa
         if (ret != RETURN_OK) {
             wifi_hal_dbg_print("%s:%d: Failed to disable ECO mode for radio index:%d\n", __func__, __LINE__, index);
         }
+
+#ifdef MLO_ENAB
+        if (_platform_init_done) {
+            radio_info = get_radio_by_rdk_index(index);
+            if (radio_info == NULL) {
+                wifi_hal_error_print("%s:%d: radio for radio index:%d not found\n", __func__, __LINE__, index);
+                return RETURN_ERR;
+            }
+
+            interface = get_private_vap_interface(radio_info);
+            if (interface == NULL) {
+                wifi_hal_error_print("%s:%d: unable to get private vap for radio index : %d\n", __func__, __LINE__, index);
+                return RETURN_ERR;
+            }
+
+            vap = &interface->vap_info;
+
+            mld_conf = &vap->u.bss_info.mld_info.common_info;
+
+            nvram_update_wl_mlo_config(vap->radio_index,
+                    mld_conf->mld_link_id < MAX_NUM_MLD_LINKS ? mld_conf->mld_link_id : -1, &nvram_changed);
+
+			if (nvram_changed & USER_NVRAM_CHANGED) {
+				wifi_hal_info_print("%s:%d nvram was changed => nvram_commit()\n", __func__, __LINE__);
+				nvram_commit();
+			}
+#if defined(SCXF10_PORT) || defined(SCXER10_PORT)
+			if (nvram_changed & KERNEL_NVRAM_CHANGED) {
+				wifi_hal_info_print("%s:%d kernel nvram was changed => nvram_kcommit()\n", __func__, __LINE__);
+				nvram_kcommit();
+			}
+#endif//(SCXF10_PORT) || defined(SCXER10_PORT)
+		}
+#endif //MLO_ENAB
     }
 #endif // defined (ENABLED_EDPD)
 
@@ -1328,7 +1408,7 @@ int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationPa
     }
 
 #if defined(CONFIG_IEEE80211BE)
-#if defined(SCXER10_PORT)
+#if defined(SCXER10_PORT) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
     platform_set_eht(index, (operationParam->variant & WIFI_80211_VARIANT_BE) ? true : false);
 #elif defined(XB10_PORT)
     int eht_enab = (operationParam->variant & WIFI_80211_VARIANT_BE) ? 1 : 0;
@@ -1619,7 +1699,7 @@ int platform_get_keypassphrase_default(char *password, int vap_index)
             return 0;
         }
     } else if(is_wifi_hal_vap_xhs(vap_index)) {
-#if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT)
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(XER2_PORT)
         return nvram_get_default_xhs_password(password, vap_index);
 #else
         return nvram_get_default_password(password, vap_index);
@@ -1685,7 +1765,7 @@ int platform_get_ssid_default(char *ssid, int vap_index){
             return 0;
         }
     } else if(is_wifi_hal_vap_xhs(vap_index)) {
-#if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT)
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(XER2_PORT)
         return nvram_get_default_xhs_ssid(ssid, vap_index);
 #else
         return nvram_get_current_ssid(ssid, vap_index);
@@ -2039,7 +2119,7 @@ static bool needs_conf_split_assoc_req(uint vap_index, int hostap_mgt_frame_ctrl
  * [in] radio_index
  * [out] mbssid_num_frames
 */
-#if defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT)
+#if defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT) || defined(XER2_PORT)
 static bool needs_conf_mbssid_num_frames(int radio_index, int *mbssid_num_frames)
 {
     char interface_name[IFNAMSIZ] = { 0 };
@@ -2061,7 +2141,7 @@ static bool needs_conf_mbssid_num_frames(int radio_index, int *mbssid_num_frames
     }
     return false;
 }
-#endif // defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT)
+#endif // defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT) || defined(XER2_PORT)
 
 static int platform_set_hostap_ctrl(wifi_radio_info_t *radio, uint vap_index, int enable)
 {
@@ -2069,9 +2149,9 @@ static int platform_set_hostap_ctrl(wifi_radio_info_t *radio, uint vap_index, in
     char buf[128] = { 0 };
     char interface_name[8] = { 0 };
     struct maclist *maclist = (struct maclist *)buf;
-#if defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT)
+#if defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT) || defined(XER2_PORT)
     int mbssid_num_frames = 1;
-#endif // defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT)
+#endif // defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT) || defined(XER2_PORT)
     bool split_assoc_req_change = false;
     bool mbssid_num_frames_change = false;
 
@@ -2117,7 +2197,7 @@ static int platform_set_hostap_ctrl(wifi_radio_info_t *radio, uint vap_index, in
     }
 
     split_assoc_req_change = needs_conf_split_assoc_req(vap_index, enable, &assoc_ctrl);
-#if defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT)
+#if defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT) || defined(XER2_PORT)
     mbssid_num_frames_change = needs_conf_mbssid_num_frames(radio->rdk_radio_index, &mbssid_num_frames);
 #endif
     if (split_assoc_req_change == false && mbssid_num_frames_change == false) {
@@ -2147,7 +2227,7 @@ static int platform_set_hostap_ctrl(wifi_radio_info_t *radio, uint vap_index, in
         set_decimal_nvram_param(name, assoc_ctrl);
     }
 
-#if defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT)
+#if defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT) || defined(XER2_PORT)
     if (mbssid_num_frames_change) {
         char nvram_name[IFNAMSIZ + sizeof("_mbssid_num_frames")];
         char radio_dev[IFNAMSIZ];
@@ -2165,7 +2245,7 @@ static int platform_set_hostap_ctrl(wifi_radio_info_t *radio, uint vap_index, in
             nvram_name, mbssid_num_frames);
         set_decimal_nvram_param(nvram_name, mbssid_num_frames);
     }
-#endif // defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT)
+#endif // defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || defined(TCXB8_PORT) || defined(XER2_PORT)
     nvram_commit();
 
 #if !(defined(MLO_ENAB))
@@ -2277,7 +2357,8 @@ static void platform_beacon_update(wifi_radio_index_t r_index, wifi_vap_info_map
 #endif /* FEATURE_HOSTAP_MGMT_FRAME_CTRL */
 
 #if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXF10_PORT) || \
-    defined(RDKB_ONE_WIFI_PROD) || defined(SCXER10_PORT) || defined(TCHCBRV2_PORT)
+    defined(RDKB_ONE_WIFI_PROD) || defined(TCHCBRV2_PORT) || \
+    (defined(SCXER10_PORT) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)))
 // ToDo: Add Beacon rate NL support for HUB6
 
 int nl_set_beacon_rate(int vap_index, int beacon_rate)
@@ -2405,7 +2486,7 @@ int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
             // ToDo: Add Beacon rate NL support for HUB6
             wifi_hal_dbg_print("%s:%d: beacon rate for vap_index:%d is %d\n", __func__, __LINE__,
                 map->vap_array[index].vap_index, map->vap_array[index].u.bss_info.beaconRate);
-#if defined(SCXER10_PORT)
+#if defined(SCXER10_PORT) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
             // XER10 uses kernel 4.19 which doesn't have NL support
             char beacon_rate_str[8];
             memset(beacon_rate_str, 0, sizeof(beacon_rate_str));
@@ -2435,7 +2516,7 @@ int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
             wifi_hal_dbg_print("%s:%d: current beacon rate for vap_index:%d is %d\n", __func__,
                 __LINE__, map->vap_array[index].vap_index, current_beacon_rate / 2);
             if (beacon_rate != (current_beacon_rate / 2)) {
-#if defined(SCXER10_PORT)
+#if defined(SCXER10_PORT) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
                 // XER10 uses kernel 4.19 which doesn't have NL support
                 if (wifi_setApBeaconRate(map->vap_array[index].vap_index, beacon_rate_str) !=
                     RETURN_OK) {
@@ -2449,6 +2530,9 @@ int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
                         __func__, __LINE__, beacon_rate, map->vap_array[index].vap_index);
                     return RETURN_ERR;
                 }
+                prepare_param_name(param_name, interface_name, "_force_bcn_rspec");
+                // BCM nvram expects rate in 500 Kbps units (×2), similar as in nl_set_beacon_rate
+                set_decimal_nvram_param(param_name, beacon_rate*2);
 #endif /* defined(SCXER10_PORT) */
 #if defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL) && defined(MLO_ENAB)
                 need_down = TRUE;
@@ -2934,7 +3018,7 @@ int platform_get_radio_phytemperature(wifi_radio_index_t index,
     return RETURN_OK;
 }
 
-#elif defined (TCHCBRV2_PORT) || defined(_SR213_PRODUCT_REQ_)
+#elif defined (TCHCBRV2_PORT) || defined(_SR213_PRODUCT_REQ_) || defined(XER2_PORT)
 
 int platform_get_radio_phytemperature(wifi_radio_index_t index,
     wifi_radioTemperature_t *radioPhyTemperature)
@@ -3322,7 +3406,10 @@ int platform_get_vendor_oui(char *vendor_oui, int vendor_oui_len)
 }
 #endif /*_SR213_PRODUCT_REQ_ */
 
-#if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD)
+#if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXF10_PORT) || \
+    defined(RDKB_ONE_WIFI_PROD) ||                                                              \
+    ((defined(SCXER10_PORT) || defined(SKYSR213_PORT)) &&                                       \
+        (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)))
 
 typedef struct sta_list {
     mac_address_t *macs;
@@ -3526,6 +3613,8 @@ static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
         [RDK_VENDOR_ATTR_STA_INFO_RX_ERRORS] = {. type = NLA_U64 },
         [RDK_VENDOR_ATTR_STA_INFO_MLD_MAC] = {.type = NLA_BINARY, .minlen = ETHER_ADDR_LEN},
         [RDK_VENDOR_ATTR_STA_INFO_MLD_ENAB] = {.type = NLA_U8},
+        [RDK_VENDOR_ATTR_STA_INFO_POWER_SAVE] = {.type = NLA_U8},
+        [RDK_VENDOR_ATTR_STA_INFO_PS_SLEEP_TIME_MS] = {.type = NLA_U64},
     };
     wifi_associated_dev3_t *stats = arg;
 
@@ -3720,6 +3809,19 @@ static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
     } else {
         memset(stats->cli_MLDAddr, 0, sizeof(stats->cli_MLDAddr));
     }
+    
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_POWER_SAVE]) {
+        stats->cli_PowerSaveMode = nla_get_u8(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_POWER_SAVE]);
+    } else {
+        stats->cli_PowerSaveMode = 0;
+    }
+
+    if (tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_PS_SLEEP_TIME_MS]) {
+        stats->cli_sleepTime = nla_get_u64(tb_sta_info[RDK_VENDOR_ATTR_STA_INFO_PS_SLEEP_TIME_MS]);
+    } else {
+        stats->cli_sleepTime = 0;
+    }
+
 
     wifi_hal_stats_dbg_print("%s:%d cli_DataFramesSentAck: %lu cli_DataFramesSentNoAck: %lu cli_PacketsSent: %lu cli_BytesSent: %lu activeNumSpatialStreams: %u cli_capableNumSpatialStreams: %u\n", __func__, __LINE__, 
             stats->cli_DataFramesSentAck, stats->cli_DataFramesSentNoAck,
@@ -3743,9 +3845,9 @@ static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
     }
     stats->cli_PacketsSent = stats->cli_DataFramesSentAck + stats->cli_DataFramesSentNoAck;
 
-    wifi_hal_stats_dbg_print("%s:%d cli_DataFramesSentAck: %lu cli_DataFramesSentNoAck: %lu cli_PacketsSent: %lu cli_BytesSent: %lu\n", __func__, __LINE__, 
+    wifi_hal_stats_dbg_print("%s:%d cli_DataFramesSentAck: %lu cli_DataFramesSentNoAck: %lu cli_PacketsSent: %lu cli_BytesSent: %lu cli_PowerSaveMode=%d cli_sleepTime: %lu\n", __func__, __LINE__, 
             stats->cli_DataFramesSentAck, stats->cli_DataFramesSentNoAck,
-            stats->cli_PacketsSent, stats->cli_BytesSent);
+            stats->cli_PacketsSent, stats->cli_BytesSent, stats->cli_PowerSaveMode,stats->cli_sleepTime);
 
     return NL_SKIP;
 }
@@ -4259,7 +4361,8 @@ int platform_set_dfs(wifi_radio_index_t index, wifi_radio_operationParam_t *oper
 }
 
 #if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || \
-    defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD)
+    defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD) || \
+    defined(XER2_PORT)
 
 static int get_rates(char *ifname, int *rates, size_t rates_size, unsigned int *num_rates)
 {
@@ -4319,28 +4422,29 @@ static void platform_get_radio_caps_2g(wifi_radio_info_t *radio, wifi_interface_
     static const u8 ext_cap[] = { 0x85, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, 0x40, 0x00, 0x00,
         0x20 };
 #endif // TCHCBRV2_PORT
-#if defined(SKYSR213_PORT)
+#if defined(SKYSR213_PORT) || defined(XER2_PORT)
     static const u8 ext_cap[] = { 0x85, 0x00, 0x08, 0x82, 0x01, 0x00, 0x40, 0x40, 0x00, 0x40,
         0x20 };
-#endif // SKYSR213_PORT
+#endif // SKYSR213_PORT || XER2_PORT
     static const u8 ht_mcs[16] = { 0xff, 0xff, 0xff, 0xff };
 #if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || \
-    defined(SKYSR213_PORT) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD)
+    defined(SKYSR213_PORT) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD) || defined(XER2_PORT)
     static const u8 he_mac_cap[HE_MAX_MAC_CAPAB_SIZE] = { 0x05, 0x00, 0x18, 0x12, 0x00, 0x10 };
-#endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT || SKYSR213_PORT || RDKB_ONE_WIFI_PROD
+#endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT || SKYSR213_PORT || RDKB_ONE_WIFI_PROD || XER2_PORT
 #if defined(TCHCBRV2_PORT)
     static const u8 he_mac_cap[HE_MAX_MAC_CAPAB_SIZE] = { 0x01, 0x00, 0x08, 0x12, 0x00, 0x10 };
 #endif // TCHCBRV2_PORT
 #if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || \
-    defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD)
+    defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD) || \
+    defined(XER2_PORT)
     static const u8 he_mcs[HE_MAX_MCS_CAPAB_SIZE] = { 0xaa, 0xff, 0xaa, 0xff };
     static const u8 he_ppet[HE_MAX_PPET_CAPAB_SIZE] = { 0x1b, 0x1c, 0xc7, 0x71, 0x1c, 0xc7, 0x71 };
 #endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT || TCHCBRV2_PORT ||
-       // SKYSR213_PORT || SCXF10_PORT || RDKB_ONE_WIFI_PROD
-#if defined(TCXB7_PORT) || defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || defined(RDKB_ONE_WIFI_PROD)
+       // SKYSR213_PORT || SCXF10_PORT || RDKB_ONE_WIFI_PROD || XER2_PORT
+#if defined(TCXB7_PORT) || defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || defined(RDKB_ONE_WIFI_PROD) || defined(XER2_PORT)
     static const u8 he_phy_cap[HE_MAX_PHY_CAPAB_SIZE] = { 0x22, 0x20, 0x02, 0xc0, 0x0f, 0x03, 0x95,
         0x18, 0x00, 0xcc, 0x00 };
-#endif // TCXB7_PORT || TCHCBRV2_PORT || SKYSR213_PORT || RDKB_ONE_WIFI_PROD
+#endif // TCXB7_PORT || TCHCBRV2_PORT || SKYSR213_PORT || RDKB_ONE_WIFI_PROD || XER2_PORT
 #if defined(XB10_PORT) || defined(TCXB8_PORT)
     static const u8 he_phy_cap[HE_MAX_PHY_CAPAB_SIZE] = { 0x22, 0x20, 0x42, 0xc0, 0x02, 0x03, 0x95,
         0x00, 0x00, 0xcc, 0x00 };
@@ -4348,7 +4452,7 @@ static void platform_get_radio_caps_2g(wifi_radio_info_t *radio, wifi_interface_
     static const u8 he_phy_cap[HE_MAX_PHY_CAPAB_SIZE] = { 0x22, 0x20, 0x02, 0xc0, 0x02, 0x03, 0x95,
         0x00, 0x00, 0xcc, 0x00 };
 #endif // SCXER10_PORT || SCXF10_PORT || RDKB_ONE_WIFI_PROD
-#if defined(SCXER10_PORT)
+#if defined(SCXER10_PORT) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
     static const u8 eht_phy_cap[EHT_PHY_CAPAB_LEN] = { 0x2c, 0x00, 0x03, 0xe0, 0x00, 0xe7, 0x00,
         0x7e, 0x00 };
 #endif // SCXER10_PORT
@@ -4360,7 +4464,7 @@ static void platform_get_radio_caps_2g(wifi_radio_info_t *radio, wifi_interface_
     radio->driver_data.capa.flags |= WPA_DRIVER_FLAGS_AP_UAPSD;
 
 #if defined(XB10_PORT) || defined(SCXER10_PORT) || defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || \
-    defined(SCXF10_PORT)
+    defined(SCXF10_PORT) || defined(XER2_PORT)
     free(radio->driver_data.extended_capa);
     radio->driver_data.extended_capa = malloc(sizeof(ext_cap));
     memcpy(radio->driver_data.extended_capa, ext_cap, sizeof(ext_cap));
@@ -4368,7 +4472,7 @@ static void platform_get_radio_caps_2g(wifi_radio_info_t *radio, wifi_interface_
     radio->driver_data.extended_capa_mask = malloc(sizeof(ext_cap));
     memcpy(radio->driver_data.extended_capa_mask, ext_cap, sizeof(ext_cap));
     radio->driver_data.extended_capa_len = sizeof(ext_cap);
-#endif // XB10_PORT || SCXER10_PORT || TCHCBRV2_PORT || SKYSR213_PORT || SCXF10_PORT
+#endif // XB10_PORT || SCXER10_PORT || TCHCBRV2_PORT || SKYSR213_PORT || SCXF10_PORT || XER2_PORT
 
 // To reset the bss transition bit under extended capabilities, since its based on 2GHz vap configuration from OneWiFi.
     if (radio->driver_data.extended_capa_len) {
@@ -4389,7 +4493,7 @@ static void platform_get_radio_caps_2g(wifi_radio_info_t *radio, wifi_interface_
 #endif /* HOSTAPD_VERSION >= 211 */
 
 // XER-10 uses old kernel that does not support EHT cap NL parameters
-#if defined(SCXER10_PORT)
+#if defined(SCXER10_PORT) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
         iface->hw_features[i].eht_capab[IEEE80211_MODE_AP].eht_supported = true;
         iface->hw_features[i].eht_capab[IEEE80211_MODE_AP].mac_cap = 0x0082;
         memcpy(iface->hw_features[i].eht_capab[IEEE80211_MODE_AP].phy_cap, eht_phy_cap,
@@ -4397,14 +4501,15 @@ static void platform_get_radio_caps_2g(wifi_radio_info_t *radio, wifi_interface_
 #endif // SCXER10_PORT
 
 #if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || \
-    defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD)
+    defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD) || \
+    defined(XER2_PORT)
         memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].mac_cap, he_mac_cap,
             sizeof(he_mac_cap));
         memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].phy_cap, he_phy_cap,
             sizeof(he_phy_cap));
         memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].mcs, he_mcs, sizeof(he_mcs));
         memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].ppet, he_ppet, sizeof(he_ppet));
-#endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT || TCHCBRV2_PORT || SKYSR213_PORT || SCXF10_PORT || RDKB_ONE_WIFI_PROD
+#endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT || TCHCBRV2_PORT || SKYSR213_PORT || SCXF10_PORT || RDKB_ONE_WIFI_PROD || XER2_PORT
 
         for (int ch = 0; ch < iface->hw_features[i].num_channels; ch++) {
             iface->hw_features[i].channels[ch].max_tx_power = 30; // dBm
@@ -4422,24 +4527,24 @@ static void platform_get_radio_caps_5g(wifi_radio_info_t *radio, wifi_interface_
     static const u8 ext_cap[] = { 0x84, 0x00, 0x00, 0x02, 0x01, 0x00, 0x00, 0x40, 0x00, 0x40,
         0x20 };
 #endif // TCHCBRV2_PORT
-#if defined(SKYSR213_PORT)
+#if defined(SKYSR213_PORT) || defined(XER2_PORT)
     static const u8 ext_cap[] = { 0x84, 0x00, 0x08, 0x82, 0x01, 0x00, 0x40, 0x40, 0x00, 0x40,
         0x20 };
-#endif // SKYSR213_PORT
+#endif // SKYSR213_PORT || XER2_PORT
     static const u8 ht_mcs[16] = { 0xff, 0xff, 0xff, 0xff };
     static const u8 vht_mcs[8] = { 0xaa, 0xff, 0x00, 0x00, 0xaa, 0xff, 0x00, 0x20 };
 #if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || \
-    defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || defined(SCXF10_PORT)
+    defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || defined(SCXF10_PORT) || defined(XER2_PORT)
     static const u8 he_mac_cap[HE_MAX_MAC_CAPAB_SIZE] = { 0x05, 0x00, 0x18, 0x12, 0x00, 0x10 };
     static const u8 he_mcs[HE_MAX_MCS_CAPAB_SIZE] = { 0xaa, 0xff, 0xaa, 0xff, 0xaa, 0xff, 0xaa,
         0xff };
     static const u8 he_ppet[HE_MAX_PPET_CAPAB_SIZE] = { 0x7b, 0x1c, 0xc7, 0x71, 0x1c, 0xc7, 0x71,
         0x1c, 0xc7, 0x71, 0x1c, 0xc7, 0x71 };
-#endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT || TCHCBRV2_PORT || SKYSR213_PORT || SCXF10_PORT
-#if defined(TCXB7_PORT) || defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT)
+#endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT || TCHCBRV2_PORT || SKYSR213_PORT || SCXF10_PORT || XER2_PORT
+#if defined(TCXB7_PORT) || defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || defined(XER2_PORT)
     static const u8 he_phy_cap[HE_MAX_PHY_CAPAB_SIZE] = { 0x4c, 0x20, 0x02, 0xc0, 0x6f, 0x1b, 0x95,
         0x18, 0x00, 0xcc, 0x00 };
-#endif // TCXB7_PORT || TCHCBRV2_PORT || SKYSR213_PORT
+#endif // TCXB7_PORT || TCHCBRV2_PORT || SKYSR213_PORT || XER2_PORT
 #if defined(XB10_PORT) || defined(TCXB8_PORT)
     static const u8 he_phy_cap[HE_MAX_PHY_CAPAB_SIZE] = { 0x4c, 0x20, 0x42, 0xc0, 0x02, 0x1b, 0x95,
         0x00, 0x00, 0xcc, 0x00 };
@@ -4447,7 +4552,7 @@ static void platform_get_radio_caps_5g(wifi_radio_info_t *radio, wifi_interface_
     static const u8 he_phy_cap[HE_MAX_PHY_CAPAB_SIZE] = { 0x4c, 0x20, 0x02, 0xc0, 0x02, 0x1b, 0x95,
         0x00, 0x00, 0xcc, 0x00 };
 #endif // TCXB8_PORT || SCXER10_PORT || SCXF10_PORT
-#if defined(SCXER10_PORT)
+#if defined(SCXER10_PORT) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
     static const u8 eht_phy_cap[EHT_PHY_CAPAB_LEN] = { 0x2c, 0x00, 0x1b, 0xe0, 0x00, 0xe7, 0x00,
         0x7e, 0x00 };
 #endif // SCXER10_PORT
@@ -4459,7 +4564,7 @@ static void platform_get_radio_caps_5g(wifi_radio_info_t *radio, wifi_interface_
     radio->driver_data.capa.flags |= WPA_DRIVER_FLAGS_AP_UAPSD | WPA_DRIVER_FLAGS_DFS_OFFLOAD;
 
 #if defined(XB10_PORT) || defined(SCXER10_PORT) || defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || \
-    defined(SCXF10_PORT)
+    defined(SCXF10_PORT) || defined(XER2_PORT)
     free(radio->driver_data.extended_capa);
     radio->driver_data.extended_capa = malloc(sizeof(ext_cap));
     memcpy(radio->driver_data.extended_capa, ext_cap, sizeof(ext_cap));
@@ -4467,7 +4572,7 @@ static void platform_get_radio_caps_5g(wifi_radio_info_t *radio, wifi_interface_
     radio->driver_data.extended_capa_mask = malloc(sizeof(ext_cap));
     memcpy(radio->driver_data.extended_capa_mask, ext_cap, sizeof(ext_cap));
     radio->driver_data.extended_capa_len = sizeof(ext_cap);
-#endif // XB10_PORT || SCXER10_PORT || TCHCBRV2_PORT || SKYSR213_PORT
+#endif // XB10_PORT || SCXER10_PORT || TCHCBRV2_PORT || SKYSR213_PORT || XER2_PORT
 
 // To reset the bss transition bit under extended capabilities, since its based on 5GHz vap configuration from OneWiFi.
     if (radio->driver_data.extended_capa_len) {
@@ -4491,17 +4596,17 @@ static void platform_get_radio_caps_5g(wifi_radio_info_t *radio, wifi_interface_
         memcpy(iface->hw_features[i].vht_mcs_set, vht_mcs, sizeof(vht_mcs));
 
 #if defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || \
-    defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || defined(SCXF10_PORT)
+    defined(TCHCBRV2_PORT) || defined(SKYSR213_PORT) || defined(SCXF10_PORT) || defined(XER2_PORT)
         memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].mac_cap, he_mac_cap,
             sizeof(he_mac_cap));
         memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].phy_cap, he_phy_cap,
             sizeof(he_phy_cap));
         memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].mcs, he_mcs, sizeof(he_mcs));
         memcpy(iface->hw_features[i].he_capab[IEEE80211_MODE_AP].ppet, he_ppet, sizeof(he_ppet));
-#endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT || TCHCBRV2_PORT || SKYSR213_PORT || SCXF10_PORT
+#endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT || TCHCBRV2_PORT || SKYSR213_PORT || SCXF10_PORT || XER2_PORT
 
 // XER-10 uses old kernel that does not support EHT cap NL parameters
-#if defined(SCXER10_PORT)
+#if defined(SCXER10_PORT) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
         iface->hw_features[i].eht_capab[IEEE80211_MODE_AP].eht_supported = true;
         iface->hw_features[i].eht_capab[IEEE80211_MODE_AP].mac_cap = 0x00c2;
         memcpy(iface->hw_features[i].eht_capab[IEEE80211_MODE_AP].phy_cap, eht_phy_cap,
@@ -4548,7 +4653,7 @@ static void platform_get_radio_caps_6g(wifi_radio_info_t *radio, wifi_interface_
     static const u8 he_ppet[HE_MAX_PPET_CAPAB_SIZE] = { 0x7b, 0x1c, 0xc7, 0x71, 0x1c, 0xc7, 0x71,
         0x1c, 0xc7, 0x71, 0x1c, 0xc7, 0x71 };
 #endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT || SCXF10_PORT
-#if defined(SCXER10_PORT)
+#if defined(SCXER10_PORT) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
     static const u8 eht_phy_cap[EHT_PHY_CAPAB_LEN] = { 0x2e, 0x00, 0x00, 0x60, 0x00, 0xe7, 0x00,
         0x0e, 0x00 };
 #endif // SCXER10_PORT
@@ -4586,7 +4691,7 @@ static void platform_get_radio_caps_6g(wifi_radio_info_t *radio, wifi_interface_
 #endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT
 
 // XER-10 uses old kernel that does not support EHT cap NL parameters
-#if defined(SCXER10_PORT)
+#if defined(SCXER10_PORT) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
         iface->hw_features[i].eht_capab[IEEE80211_MODE_AP].eht_supported = true;
         iface->hw_features[i].eht_capab[IEEE80211_MODE_AP].mac_cap = 0x00c2;
         memcpy(iface->hw_features[i].eht_capab[IEEE80211_MODE_AP].phy_cap, eht_phy_cap,
@@ -4709,7 +4814,7 @@ int platform_set_beacon_prot(uint apIndex, bool isEnabled)
     return RETURN_OK;
 }
 
-#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE)
+#if defined(SCXER10_PORT) && defined(CONFIG_IEEE80211BE) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
 static bool platform_radio_state(wifi_radio_index_t index)
 {
     FILE *fp;
@@ -4846,226 +4951,6 @@ int platform_set_amsdu_tid(wifi_interface_info_t *interface, uint8_t *amsdu_tid)
     }
     return RETURN_OK;
 }
-
-#if defined(KERNEL_NO_320MHZ_SUPPORT)
-static void platform_get_current_chanspec(char *ifname, char *cur_chanspec, size_t size)
-{
-     FILE *fp = NULL;
-
-    fp = (FILE *)v_secure_popen("r", "wl -i %s chanspec", ifname);
-    if (fp) {
-        fgets(cur_chanspec, size, fp);
-        cur_chanspec[strlen(cur_chanspec)-1] = '\0';
-        v_secure_pclose(fp);
-    } else {
-        cur_chanspec[0] = '\0';
-    }
-}
-
-static bool platform_is_same_chanspec(wifi_radio_index_t index, char *new_chanspec)
-{
-    char cur_chanspec[32] = {'\0'};
-    FILE *fp = NULL;
-
-    fp = (FILE *)v_secure_popen("r", "wl -i wl%d chanspec", index);
-    if (fp) {
-        fgets(cur_chanspec, sizeof(cur_chanspec), fp);
-        cur_chanspec[strlen(cur_chanspec)-1] = '\0';
-        v_secure_pclose(fp);
-    }
-
-    wifi_hal_dbg_print("%s - current wl%d chanspec=%s,  new chanspec=%s\n", __func__, index, cur_chanspec, new_chanspec);
-    return (!strncmp(cur_chanspec, new_chanspec, strlen(new_chanspec))) ? true : false;
-}
-
-static void platform_csa_to_chanspec(struct csa_settings *settings, char *chspec)
-{
-    char *band = "";
-
-    if ((settings->freq_params.freq >= MIN_FREQ_MHZ_6G) && (settings->freq_params.freq <= MAX_FREQ_MHZ_6G)) {
-        band = "6g";
-    }
-
-    if (settings->freq_params.bandwidth == 20) {
-        sprintf(chspec, "%s%d", band, settings->freq_params.channel);
-    } else if ((settings->freq_params.bandwidth == 40) && (settings->freq_params.freq < MIN_FREQ_MHZ_6G)) {
-        sprintf(chspec, "%d%c", settings->freq_params.channel, (settings->freq_params.sec_channel_offset == 1) ? 'l' : 'u');
-    } else {
-        sprintf(chspec, "%s%d/%d", band, settings->freq_params.channel, settings->freq_params.bandwidth);
-    }
-}
-
-static enum nl80211_chan_width bandwidth_str_to_nl80211_width(char *bandwidth)
-{
-    enum nl80211_chan_width width;
-
-    if (!strncmp(bandwidth, "40", 2)) {
-        width = NL80211_CHAN_WIDTH_40;
-    } else if (!strncmp(bandwidth, "80", 2)) {
-        width = NL80211_CHAN_WIDTH_80;
-    } else if (!strncmp(bandwidth, "160", 3)) {
-        width = NL80211_CHAN_WIDTH_160;
-    } else if (!strncmp(bandwidth, "320", 3)) {
-        width = NL80211_CHAN_WIDTH_320;
-    } else if (strchr(bandwidth, 'l') || strchr(bandwidth, 'u')) {
-        width = NL80211_CHAN_WIDTH_40;
-    } else {
-        width = NL80211_CHAN_WIDTH_20;
-    }
-
-    return width;
-}
-
-static enum nl80211_chan_width platform_get_chanspec_bandwidth(char *chanspec)
-{
-    char *bw = NULL;
-    char spec[32];
-    char *str;
-    char *space;
-    enum nl80211_chan_width width;
-
-    str = strncpy(spec, chanspec, sizeof(spec));
-    space = strrchr(str, ' ');
-    if (space) *space = '\0';
-    bw = strchr(str, '/');
-    if (!strncmp(str, "6g", 2)) {
-        if (bw == NULL) {
-            width = NL80211_CHAN_WIDTH_20;
-        } else {
-            width = bandwidth_str_to_nl80211_width(++bw);
-        }
-    } else if (bw) {
-        width = bandwidth_str_to_nl80211_width(++bw);
-    } else {
-        width = bandwidth_str_to_nl80211_width(str);
-    }
-
-    return width;
-}
-
-enum nl80211_chan_width platform_get_bandwidth(wifi_interface_info_t *interface)
-{
-    char chanspec[32];
-    int width;
-
-    platform_get_current_chanspec(interface->name, chanspec, sizeof(chanspec));
-    width = platform_get_chanspec_bandwidth(chanspec);
-    wifi_hal_dbg_print("%s - Interface=%s chanspec=%s width=%d\n", __func__, interface->name, chanspec, width);
-    return width;
-}
-
-void platform_switch_channel(wifi_interface_info_t *interface, struct csa_settings *settings)
-{
-    char chanspec[32] = {'\0'};
-
-    wifi_hal_dbg_print("%s - csa: name=%s block=%d cs_count=%d channel=%d bandwidth=%d\n", \
-                        __func__, interface->name, settings->block_tx, settings->cs_count, settings->freq_params.channel, settings->freq_params.bandwidth);
-    platform_csa_to_chanspec(settings, chanspec);
-    wifi_hal_dbg_print("%s - csa settings: wl -i %s csa %d %d %s\n", __func__, interface->name, settings->block_tx, settings->cs_count, chanspec);
-    v_secure_system("wl -i %s csa %d %d %s", interface->name, settings->block_tx, settings->cs_count, chanspec);
-}
-
-void platform_set_csa(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
-{
-    char chanspec[32] = {'\0'};
-
-    get_chanspec_string(operationParam, chanspec, index);
-    if (platform_is_same_chanspec(index, chanspec) == false) {
-        bool bss_up;
-        wifi_radio_info_t *radio;
-        wifi_interface_info_t *interface;
-
-        radio = get_radio_by_rdk_index(index);
-        interface = get_private_vap_interface(radio);
-        bss_up = platform_is_bss_up(interface->name);
-        if (bss_up == false) {
-            wifi_hal_dbg_print("%s - bring %s bss up\n", __func__, interface->name);
-            platform_bss_enable(interface->name, true);
-        }
-        wifi_hal_dbg_print("%s - name=wl%d block=0 cs_count=5 chanspec=%s\n", __func__, index, chanspec);
-        v_secure_system("wl -i wl%d csa 0 5 %s", index, chanspec);
-    }
-}
-
-void platform_set_chanspec(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam, bool b_check_radio)
-{
-    char new_chanspec[32] = {'\0'};
-
-    /* construct target chanspec */
-    get_chanspec_string(operationParam, new_chanspec, index);
-
-    /* compare current cchanspec to target chanspec */
-    if (platform_is_same_chanspec(index, new_chanspec) == false) {
-        bool b_radio_up = true;
-
-        if (b_check_radio) {
-            b_radio_up = platform_radio_state(index);
-            if (b_radio_up) {
-                v_secure_system("wl -i wl%d down", index);
-            }
-        }
-
-        wifi_hal_dbg_print("%s: wl%d chanspec %s\n", __func__, index, new_chanspec);
-        v_secure_system("wl -i wl%d chanspec %s", index, new_chanspec);
-        if (b_check_radio && b_radio_up) {
-            v_secure_system("wl -i wl%d up", index);
-        }
-    }
-}
-
-void platform_config_eht_chanspec(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
-{
-    bool enable;
-    bool eht_enabled = false;
-
-    enable = (operationParam->variant & WIFI_80211_VARIANT_BE) ? true : false;
-    eht_enabled = platform_is_eht_enabled(index);
-
-    /* no op if no change in eht state */
-    if (enable == eht_enabled) {
-        wifi_hal_dbg_print("%s - No change EHT=%d\n", __func__, (eht_enabled) ? 1 : 0);
-        platform_set_csa(index, operationParam);
-    } else {
-        bool radio_up = platform_radio_state(index);
-        if (radio_up) {
-            v_secure_system("wl -i wl%d down", index);
-        }
-        v_secure_system("wl -i wl%d eht %d", index, (enable) ? 1 : 0);
-        wifi_hal_dbg_print("%s: wl%d eht changed to %d\n", __func__, index, (enable == true) ? 1 : 0);
-        platform_set_chanspec(index, operationParam, false);
-        if (radio_up) {
-            v_secure_system("wl -i wl%d up", index);
-        }
-    }
-}
-
-bool platform_is_bss_up(char* ifname)
-{
-    FILE *fp;
-    char bss_state[16]={'\0'};
-
-    fp = (FILE *)v_secure_popen("r", "wl -i %s bss", ifname);
-    if (fp) {
-        fgets(bss_state, sizeof(bss_state), fp);
-        v_secure_pclose(fp);
-    }
-    return !strncmp(bss_state, "up", 2) ? true : false;
-}
-
-void platform_bss_enable(char* ifname, bool enable)
-{
-    bool bss_enabled = platform_is_bss_up(ifname);
-
-    if (bss_enabled == enable) {
-        return;
-    }
-    if (enable) {
-        v_secure_system("wl -i %s bss up", ifname);
-    } else {
-        v_secure_system("wl -i %s bss down", ifname);
-    }
-}
-#endif
 #endif
 
 #ifdef CONFIG_IEEE80211BE
@@ -5269,7 +5154,11 @@ static unsigned char platform_get_link_id_for_radio_index(unsigned int radio_ind
     if (radio_index < (sizeof(mlo_config) / sizeof(*mlo_config))) {
         char *wl_mlo_config;
 
+#if defined(SCXER10_PORT) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0))
+        wl_mlo_config = nvram_kget("wl_mlo_config");
+#else
         wl_mlo_config = nvram_get("wl_mlo_config");
+#endif
         if (wl_mlo_config != NULL) {
             int ret;
 
@@ -5320,7 +5209,7 @@ static void nvram_update_wl_mlo_apply(const char *iface, unsigned char mlo_apply
     }
 
     set_decimal_nvram_param(name, mlo_apply);
-    *nvram_changed |=1;
+    *nvram_changed |= USER_NVRAM_CHANGED;
     wifi_hal_info_print("%s:%d Updating wl_mlo_apply nvram %s=%u for the iface:%s\n", __func__,
         __LINE__, name, mlo_apply, iface);
 }
@@ -5339,7 +5228,7 @@ static void nvram_update_wl_bss_mlo_mode(const char *iface, unsigned char bss_ml
     }
 
     set_decimal_nvram_param(name, bss_mlo_mode);
-    *nvram_changed |=1;
+    *nvram_changed |= USER_NVRAM_CHANGED;
     wifi_hal_info_print("%s:%d Updating wl_bss_mlo_mode nvram %s=%u for the iface:%s\n", __func__,
         __LINE__, name, bss_mlo_mode, iface);
 }
@@ -5359,7 +5248,12 @@ static void nvram_update_wl_mlo_config(unsigned int radio_index, int mld_link_id
         mld_link_id = -1;
     }
 
-    wl_mlo_config = nvram_get("wl_mlo_config"); /* Format of nvram wl_mlo_config="-1 -1 -1 -1" */
+    /* Format of nvram wl_mlo_config="-1 -1 -1 -1" */
+#if defined(SCXER10_PORT) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0))
+    wl_mlo_config = nvram_kget("wl_mlo_config");
+#else
+    wl_mlo_config = nvram_get("wl_mlo_config");
+#endif
     if (wl_mlo_config != NULL) {
         int ret;
 
@@ -5379,8 +5273,13 @@ static void nvram_update_wl_mlo_config(unsigned int radio_index, int mld_link_id
     memset(new_nvram_val, 0, sizeof(new_nvram_val));
     snprintf(new_nvram_val, sizeof(new_nvram_val), "%d %d %d %d", mlo_config[0], mlo_config[1],
         mlo_config[2], mlo_config[3]);
+#if defined(SCXER10_PORT) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0))
+    nvram_kset("wl_mlo_config", new_nvram_val);
+    *nvram_changed |= KERNEL_NVRAM_CHANGED;
+#else
     set_string_nvram_param("wl_mlo_config", new_nvram_val);
-    *nvram_changed |=1;
+    *nvram_changed |= USER_NVRAM_CHANGED;
+#endif
     wifi_hal_info_print("%s:%d Updating nvram wl_mlo_config with new value: %s\n", __func__,
         __LINE__, new_nvram_val);
 }
@@ -5452,18 +5351,29 @@ int update_hostap_mlo(wifi_interface_info_t *interface)
     nvram_update_wl_mlo_apply(conf->iface, 1, &nvram_changed);
 
     if (is_vap_private) {
-        nvram_update_wl_mlo_config(vap->radio_index,
-            mld_conf->mld_link_id < MAX_NUM_MLD_LINKS ? mld_conf->mld_link_id : -1, &nvram_changed);
+         if (!radio->oper_param.EcoPowerDown) {
+             nvram_update_wl_mlo_config(vap->radio_index,
+                     mld_conf->mld_link_id < MAX_NUM_MLD_LINKS ? mld_conf->mld_link_id : -1, &nvram_changed);
+         } else {
+             wifi_hal_info_print("%s:%d Not updating the mlo_config for radio_index : %d due to ecomode\n",
+                __func__, __LINE__, vap->radio_index);
+         }
     }
 
     hapd->mld_link_id = platform_get_link_id_for_radio_index(vap->radio_index, vap->vap_index);
     mld_ap = vap->u.bss_info.enabled && radio_enabled && (!conf->disable_11be && mld_conf->mld_enable &&
         (hapd->mld_link_id < MAX_NUM_MLD_LINKS));
     nvram_update_wl_bss_mlo_mode(conf->iface, mld_ap, &nvram_changed);
-    if (nvram_changed) {
+    if (nvram_changed & USER_NVRAM_CHANGED) {
         wifi_hal_info_print("%s:%d nvram was changed => nvram_commit()\n", __func__, __LINE__);
         nvram_commit();
     }
+#if defined(SCXER10_PORT) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0))
+    if (nvram_changed & KERNEL_NVRAM_CHANGED) {
+        wifi_hal_info_print("%s:%d kernel nvram was changed => nvram_kcommit()\n", __func__, __LINE__);
+        nvram_kcommit();
+    }
+#endif
 
     if (mld_ap) {
         conf->mld_ap = mld_ap;
