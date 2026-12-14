@@ -1059,6 +1059,24 @@ static bool wifi_hal_is_wps_enabled(wifi_radio_info_t *radio, wifi_vap_info_t *v
         radio->oper_param.band != WIFI_FREQUENCY_6_BAND;
 }
 
+static int wifi_hal_get_wps_vap_type(wifi_vap_info_t *vap, wifi_vap_type_t vap_type)
+{
+    wifi_interface_info_t *interface;
+    int private_index;
+
+    if (!wifi_hal_is_repurposed_private_2g(vap)) {
+        return wifi_hal_get_vap_interface_type(vap->vap_name, vap_type);
+    }
+    private_index = get_private_2g_vap_index();
+    if (private_index < 0 ||
+        (interface = get_interface_by_vap_index((unsigned int)private_index)) == NULL) {
+        wifi_hal_error_print("%s:%d: %s: no private 2.4 GHz interface for its wps device\n",
+            __func__, __LINE__, vap->vap_name);
+        return -1;
+    }
+    return wifi_hal_get_vap_interface_type(interface->vap_info.vap_name, vap_type);
+}
+
 static void wifi_hal_wps_init(wifi_radio_info_t *radio, wifi_vap_info_t *vap,
     struct hostapd_bss_config *conf)
 {
@@ -1066,15 +1084,22 @@ static void wifi_hal_wps_init(wifi_radio_info_t *radio, wifi_vap_info_t *vap,
     wifi_vap_type_t vap_type;
     wifi_radio_info_t *radio_iter;
     wifi_interface_info_t *interface_iter;
+    wifi_interface_info_t *interface;
 
     conf->wps_state = 0;
     conf->wps_rf_bands = 0;
+
+    if (wifi_hal_is_private_2g_target(vap) &&
+        ((interface = get_interface_by_vap_index(vap->vap_index)) != NULL) &&
+        interface->repurposed_role_involved) {
+        memset(conf->uuid, 0, sizeof(conf->uuid));
+    }
 
     if (!wifi_hal_is_wps_enabled(radio, vap, conf)) {
         return;
     }
 
-    if (wifi_hal_get_vap_interface_type(vap->vap_name, vap_type) < 0) {
+    if (wifi_hal_get_wps_vap_type(vap, vap_type) < 0) {
         wifi_hal_error_print("%s:%d failed to get vap type for %s\n", __func__, __LINE__,
             vap->vap_name);
         return;
@@ -1358,7 +1383,8 @@ int update_hostap_bss(wifi_interface_info_t *interface)
     // connected_building_enabled
     if (is_wifi_hal_vap_hotspot_from_interfacename(conf->iface)) {
 #ifndef QCOM_ATH12K_PORT
-        conf->connected_building_avp = vap->u.bss_info.connected_building_enabled;
+        conf->connected_building_avp = !wifi_hal_is_repurposed_private_2g(vap) &&
+            vap->u.bss_info.connected_building_enabled;
         wifi_hal_info_print("%s:%d:connected_building_enabled is %d and ifacename is %s\n", __func__, __LINE__, conf->connected_building_avp, conf->iface);
 #endif /* !QCOM_ATH12K_PORT */
     }
@@ -2435,28 +2461,31 @@ int update_mld_iface_cross_links(void)
 
 static void print_hw_variants_by_bitmask(uint32_t mask)
 {
-    int i;
-    static const char* const wifi_mode_strings[] =
-    {
-        "WIFI_80211_VARIANT_A",
-        "WIFI_80211_VARIANT_B",
-        "WIFI_80211_VARIANT_G",
-        "WIFI_80211_VARIANT_N",
-        "WIFI_80211_VARIANT_H",
-        "WIFI_80211_VARIANT_AC",
-        "WIFI_80211_VARIANT_AD",
-        "WIFI_80211_VARIANT_AX",
+    unsigned int i;
+    static const struct {
+        uint32_t mask;
+        const char *name;
+    } wifi_mode_strings[] = {
+        { WIFI_80211_VARIANT_A,  "WIFI_80211_VARIANT_A"  },
+        { WIFI_80211_VARIANT_B,  "WIFI_80211_VARIANT_B"  },
+        { WIFI_80211_VARIANT_G,  "WIFI_80211_VARIANT_G"  },
+        { WIFI_80211_VARIANT_N,  "WIFI_80211_VARIANT_N"  },
+        { WIFI_80211_VARIANT_H,  "WIFI_80211_VARIANT_H"  },
+        { WIFI_80211_VARIANT_AC, "WIFI_80211_VARIANT_AC" },
+        { WIFI_80211_VARIANT_AD, "WIFI_80211_VARIANT_AD" },
+        { WIFI_80211_VARIANT_AX, "WIFI_80211_VARIANT_AX" },
 #ifdef CONFIG_IEEE80211BE
-        "WIFI_80211_VARIANT_BE",
+        { WIFI_80211_VARIANT_BE, "WIFI_80211_VARIANT_BE" },
 #endif /* CONFIG_IEEE80211BE */
 #ifdef CONFIG_IEEE80211BN
-         "WIFI_80211_VARIANT_BN",
-#endif
+        { WIFI_80211_VARIANT_BN, "WIFI_80211_VARIANT_BN" },
+#endif /* CONFIG_IEEE80211BN */
     };
 
     for (i = 0; i < ARRAY_SIZE(wifi_mode_strings); i++) {
-        if (mask & (1ul << i))
-            wifi_hal_dbg_print("WIFI HW MODE SET[%d]: %s\n", i, wifi_mode_strings[i]);
+        if (mask & wifi_mode_strings[i].mask)
+            wifi_hal_dbg_print("WIFI HW MODE SET[0x%x]: %s\n", wifi_mode_strings[i].mask,
+                wifi_mode_strings[i].name);
     }
 }
 
@@ -2749,7 +2778,7 @@ int update_hostap_config_params(wifi_radio_info_t *radio)
      /* Enable 802.11bn (UHR/Wi-Fi 8) if radio variant includes BE and BN is requested.
      * 11BN requires 11BE which requires 11AX. */
      iconf->ieee80211bn = 0;
-     if ((param->variant & WIFI_80211_VARIANT_BE)) {
+     if ((param->variant & WIFI_80211_VARIANT_BN) && (param->variant & WIFI_80211_VARIANT_BE)) {
          /* Enable 11BN when BE is active; hardware capability check is done
          * at association time via uhr_capab[].uhr_supported */
          iconf->ieee80211bn = 1;
