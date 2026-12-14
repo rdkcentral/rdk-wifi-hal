@@ -1069,6 +1069,9 @@ int     nl80211_retry_interface_enable(wifi_interface_info_t *interface, bool en
 void    nl80211_steering_event(UINT steeringgroupIndex, wifi_steering_event_t *event);
 int nl80211_connect_sta(wifi_interface_info_t *interface);
 int init_wpa_supplicant(wifi_interface_info_t *interface);
+#if HOSTAPD_VERSION >= 212 || defined(HOSTAPD_211_V6)
+struct hostapd_multi_hw_info *wifi_drv_get_multi_hw_info(void *priv, unsigned int *num_multi_hws);
+#endif
 
 #ifdef QCOM_ATH12K_PORT
 int wifi_hal_set_intf_offload_type(void *priv, unsigned int vendor_id,
