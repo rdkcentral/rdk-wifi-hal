@@ -1159,41 +1159,16 @@ static int set_dfs_mode(int radio_index, int enable)
         }
     }
 
-#if defined(MLO_ENAB)
-    if (platform_radio_up(radio_index, TRUE) < 0) {
-        wifi_hal_error_print("%s:%d failed to set radio up for %s, err: %d (%s)\n", __func__,
-            __LINE__, radio_dev, errno, strerror(errno));
-        return -1;
-    }
-#else
-    if (wl_ioctl(radio_dev, WLC_UP, NULL, 0) < 0) {
-        wifi_hal_error_print("%s:%d failed to set radio up for %s, err: %d (%s)\n", __func__,
-            __LINE__, radio_dev, errno, strerror(errno));
-        return -1;
-    }
-#endif /* MLO_ENAB */
-    return 0;
-}
-
-static int disable_dfs_auto_channel_change(int radio_index, int disable)
-{
 #if defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL)
-    char radio_dev[IFNAMSIZ];
-
-    snprintf(radio_dev, sizeof(radio_dev), "wl%d", radio_index);
-
-    if (wl_ioctl(radio_dev, WLC_DOWN, NULL, 0) < 0) {
-        wifi_hal_error_print("%s:%d failed to set radio down for %s, err: %d (%s)\n", __func__,
-            __LINE__, radio_dev, errno, strerror(errno));
-        return -1;
-    }
-
-    if (wl_iovar_set(radio_dev, "dfs_auto_channel_change_disable", &disable, sizeof(disable)) < 0) {
+    /* userspace selects new channel and configures CSA when radar detected */
+    val = 1;
+    if (wl_iovar_set(radio_dev, "dfs_auto_channel_change_disable", &val, sizeof(val)) < 0) {
         wifi_hal_error_print("%s:%d failed to set dfs_auto_channel_change_disable %d for %s, "
                              "err: %d (%s)\n",
-            __func__, __LINE__, disable, radio_dev, errno, strerror(errno));
+            __func__, __LINE__, val, radio_dev, errno, strerror(errno));
         return -1;
     }
+#endif /* FEATURE_HOSTAP_MGMT_FRAME_CTRL */
 
 #if defined(MLO_ENAB)
     if (platform_radio_up(radio_index, TRUE) < 0) {
@@ -1208,7 +1183,6 @@ static int disable_dfs_auto_channel_change(int radio_index, int disable)
         return -1;
     }
 #endif /* MLO_ENAB */
-#endif // FEATURE_HOSTAP_MGMT_FRAME_CTRL
     return 0;
 }
 
@@ -1527,8 +1501,6 @@ int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationPa
     if (radio->oper_param.DfsEnabled != operationParam->DfsEnabled) {
         /* sometimes spectrum management is not enabled by nvram */
         set_dfs_mode(index, operationParam->DfsEnabled);
-        /* userspace selects new channel and configures CSA when radar detected */
-        disable_dfs_auto_channel_change(index, true);
     }
 
 #if defined(CONFIG_IEEE80211BE)
