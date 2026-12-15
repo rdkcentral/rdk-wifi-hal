@@ -81,6 +81,10 @@ INT wifi_hal_getRadioChannelStats(INT radioIndex,
 {
     wifi_hal_dbg_print("%s:%d: Enter. Array size %d\n", __func__, __LINE__, array_size);
 
+    if (array_size <= 0) {
+        return RETURN_ERR;
+    }
+    
     if (array_size > HAL_IPC_RADIO_CHANNELS_MAX){
         wifi_hal_dbg_print("%s:%d: array_size %d is too big. Truncate.\n", __func__, __LINE__, array_size);
         array_size = HAL_IPC_RADIO_CHANNELS_MAX;
@@ -406,6 +410,13 @@ INT wifi_hal_getAssociationReqIEs(  UINT apIndex,
     }
     pthread_mutex_lock(&g_wifi_hal.hapd_lock);
     station = ap_get_sta(&interface->u.ap.hapd, (const u8 *) clientMacAddress);
+
+    if (station == NULL) {
+        pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+        wifi_hal_error_print("%s:%d station not found\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+    
     if (req_ies_size < station->assoc_req_len) {
       wifi_hal_error_print("%s:%d: req_ies_size %u is too small (should be at least %zu)\n", __func__, __LINE__, req_ies_size, station->assoc_req_len);
       pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
@@ -533,7 +544,7 @@ INT wifi_hal_getRadioIfName(INT radioIndex, CHAR *output_string)
 {
     wifi_hal_dbg_print("%s:%d: Enter.\n", __func__, __LINE__);
 
-    if (radioIndex > g_wifi_hal.num_radios){
+    if (radioIndex < 0 || radioIndex > g_wifi_hal.num_radios) {
         wifi_hal_dbg_print("%s:%d: radio index %d out of range.\n", __func__, __LINE__, radioIndex);
         return -1;
     }
@@ -546,7 +557,11 @@ INT wifi_hal_getRadioIfName(INT radioIndex, CHAR *output_string)
     wifi_hal_dbg_print("%s:%d: Requested radio index %d GW name %s translated to cloud name %s .\n", __func__, __LINE__,
                                 radioIndex, cloud_radio_map[radioIndex].gw_radio_name, cloud_radio_map[radioIndex].cloudradioname);
 
-    strcpy(output_string, cloud_radio_map[radioIndex].cloudradioname);
+    if (snprintf(output_string, HAL_IPC_MAX_STRING_LEN, "%s",
+            cloud_radio_map[radioIndex].cloudradioname) >= HAL_IPC_MAX_STRING_LEN) {
+        wifi_hal_error_print("%s:%d: output_string truncated\n", __func__, __LINE__);
+        return -1;
+    }
 
     return 0;
 }
