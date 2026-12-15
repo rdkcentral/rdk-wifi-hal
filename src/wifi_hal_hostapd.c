@@ -1020,6 +1020,24 @@ static bool wifi_hal_is_wps_enabled(wifi_radio_info_t *radio, wifi_vap_info_t *v
         radio->oper_param.band != WIFI_FREQUENCY_6_BAND;
 }
 
+static int wifi_hal_get_wps_vap_type(wifi_vap_info_t *vap, wifi_vap_type_t vap_type)
+{
+    wifi_interface_info_t *interface;
+    int private_index;
+
+    if (!wifi_hal_is_repurposed_private_2g(vap)) {
+        return wifi_hal_get_vap_interface_type(vap->vap_name, vap_type);
+    }
+    private_index = get_private_2g_vap_index();
+    if (private_index < 0 ||
+        (interface = get_interface_by_vap_index((unsigned int)private_index)) == NULL) {
+        wifi_hal_error_print("%s:%d: %s: no private 2.4 GHz interface for its wps device\n",
+            __func__, __LINE__, vap->vap_name);
+        return -1;
+    }
+    return wifi_hal_get_vap_interface_type(interface->vap_info.vap_name, vap_type);
+}
+
 static void wifi_hal_wps_init(wifi_radio_info_t *radio, wifi_vap_info_t *vap,
     struct hostapd_bss_config *conf)
 {
@@ -1027,15 +1045,22 @@ static void wifi_hal_wps_init(wifi_radio_info_t *radio, wifi_vap_info_t *vap,
     wifi_vap_type_t vap_type;
     wifi_radio_info_t *radio_iter;
     wifi_interface_info_t *interface_iter;
+    wifi_interface_info_t *interface;
 
     conf->wps_state = 0;
     conf->wps_rf_bands = 0;
+
+    if (wifi_hal_is_private_2g_target(vap) &&
+        ((interface = get_interface_by_vap_index(vap->vap_index)) != NULL) &&
+        interface->repurposed_role_involved) {
+        memset(conf->uuid, 0, sizeof(conf->uuid));
+    }
 
     if (!wifi_hal_is_wps_enabled(radio, vap, conf)) {
         return;
     }
 
-    if (wifi_hal_get_vap_interface_type(vap->vap_name, vap_type) < 0) {
+    if (wifi_hal_get_wps_vap_type(vap, vap_type) < 0) {
         wifi_hal_error_print("%s:%d failed to get vap type for %s\n", __func__, __LINE__,
             vap->vap_name);
         return;
@@ -1266,7 +1291,8 @@ int update_hostap_bss(wifi_interface_info_t *interface)
 #if !defined(PLATFORM_LINUX)
     // connected_building_enabled
     if (is_wifi_hal_vap_hotspot_from_interfacename(conf->iface)) {
-        conf->connected_building_avp = vap->u.bss_info.connected_building_enabled;
+        conf->connected_building_avp = !wifi_hal_is_repurposed_private_2g(vap) &&
+            vap->u.bss_info.connected_building_enabled;
         wifi_hal_info_print("%s:%d:connected_building_enabled is %d and ifacename is %s\n", __func__, __LINE__,conf->connected_building_avp, conf->iface);
     }
 

@@ -69,10 +69,16 @@
 #define mld_link_info _mld_link_info
 #if defined(SCXER10_PORT) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
 #include <wifi-include/wlioctl.h>
+#include <wifi-include/bcmtlv.h>
+#include <wifi-include/bcmiov.h>
 #elif defined(SKYSR213_PORT) || defined(SCXF10_PORT) || (defined(SCXER10_PORT) && (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)))
 #include <wlioctl.h>
+#include <bcmtlv.h>
+#include <bcmiov.h>
 #else
 #include <wifi/wlioctl.h>
+#include <wifi/bcmtlv.h>
+#include <wifi/bcmiov.h>
 #endif
 #endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT || TCHCBRV2_PORT || SKYSR213_PORT || SCXF10_PORT || RDKB_ONE_WIFI_PROD
 
@@ -115,14 +121,16 @@ static void platform_set_eht(wifi_radio_index_t index, bool enable);
 typedef struct wl_runtime_params {
     char *param_name;
     char *param_val;
+    char *bss_default;
+    int bss_ioctl;
 }wl_runtime_params_t;
 
 static wl_runtime_params_t g_wl_runtime_params[] = {
-    {"he color_collision", "0x7"},
-    {"nmode_protection_override", "0"},
-    {"protection_control", "0"},
-    {"gmode_protection_control", "0"},
-	{"keep_ap_up", "1"}
+    {"he color_collision", "0x7", NULL, 0},
+    {"nmode_protection_override", "0", "-1", 0},
+    {"protection_control", "0", "2", WLC_SET_PROTECTION_CONTROL},
+    {"gmode_protection_control", "0", "2", WLC_SET_PROTECTION_CONTROL},
+	{"keep_ap_up", "1", NULL, 0}
 };
 
 #if defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL)
@@ -615,8 +623,20 @@ int platform_bss_up(int vap_index, bool up)
     int rc = 0;
     char osifname[16] = { 0 }, cmd[BUFLEN_256] = { 0 };
 
-    if (vap_index >= 0)
+    if (vap_index >= 0) {
+        wifi_interface_info_t *interface = get_interface_by_vap_index(vap_index);
+
+        if (up && interface != NULL && interface->repurposed_role_involved &&
+            wifi_hal_is_private_2g_target(&interface->vap_info) &&
+            (!interface->vap_info.u.bss_info.enabled || !interface->bss_started)) {
+            wifi_hal_dbg_print("%s:%d: vap index:%d BSS kept down: enabled:%d bss_started:%d\n",
+                __func__, __LINE__, vap_index, interface->vap_info.u.bss_info.enabled,
+                interface->bss_started);
+            _vap_enable[vap_index] = false;
+            return RETURN_OK;
+        }
         get_ifname(vap_index, osifname);
+    }
 
     if (strcmp(osifname, "") == 0) {
         snprintf(cmd, sizeof(cmd), "wl -e bss %s", up ? "up" : "down");
@@ -906,10 +926,29 @@ static void update_mld_enable(int radio_index, int vap_index, bool vap_enabled)
  * So the kernel modules cannot read & restore the current radio/BSS states.
  * This function will bring the BSSes up/down according to the _vap_enable[].
  */
+static bool vap_maps_contain(const wifi_vap_info_map_t *vap_map, int vap_maps_count,
+    unsigned int vap_index)
+{
+    int i;
+    unsigned int j;
+
+    for (i = 0; (vap_map != NULL) && (i < vap_maps_count); i++) {
+        if (vap_map[i].num_vaps == 0) {
+            break;
+        }
+        for (j = 0; j < vap_map[i].num_vaps; j++) {
+            if (vap_map[i].vap_array[j].vap_index == vap_index) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static int platform_vap_enable_update(wifi_vap_info_map_t *vap_map, int vap_maps_count,
     int target_radio_index, const wifi_radio_operationParam_t *target_oper_param)
 {
-    int i, j, k, radio_index, vap_index, vap_enabled, radio_enabled;
+    int i, j, k, radio_index, vap_index, vap_enabled, radio_enabled, ret = 0;
     wifi_interface_info_t *interface;
 
     if (vap_map != NULL) {
@@ -962,7 +1001,16 @@ static int platform_vap_enable_update(wifi_vap_info_map_t *vap_map, int vap_maps
         if (_vap_enable[i] && _vap_mld_unit[i] < 0) {
             wifi_hal_info_print("### %s: calling non MLO platform_bss_up(vap_idx:%d, en:%d) ###\n",
                 __func__, i, _vap_enable[i]);
-            platform_bss_up(i, _vap_enable[i]);
+            if (platform_bss_up(i, _vap_enable[i]) != RETURN_OK) {
+                interface = get_interface_by_vap_index(i);
+                if (interface != NULL &&
+                    wifi_hal_is_repurposed_private_2g(&interface->vap_info) &&
+                    vap_maps_contain(vap_map, vap_maps_count, i)) {
+                    wifi_hal_error_print("%s:%d: vap index:%d BSS did not come up\n", __func__,
+                        __LINE__, i);
+                    ret = RETURN_ERR;
+                }
+            }
         }
     }
 
@@ -974,7 +1022,7 @@ static int platform_vap_enable_update(wifi_vap_info_map_t *vap_map, int vap_maps
             __func__, k, _mld_enable[k]);
         platform_mld_up(k, _mld_enable[k]);
     }
-    return 0;
+    return ret;
 }
 
 void platform_mlo_post_init(void)
@@ -2423,10 +2471,104 @@ int nl_set_beacon_rate(int vap_index, int beacon_rate)
 #endif /* defined(TCXB7_PORT) || defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXF10_PORT) \
          || defined(RDKB_ONE_WIFI_PROD) || defined(SCXER10_PORT) || defined(TCHCBRV2_PORT) */
 
+static char *platform_bss_nvram_get(unsigned int vap_index, const char *suffix)
+{
+    char interface_name[16] = { 0 };
+    char nvram_name[NVRAM_NAME_SIZE];
+
+    if (get_interface_name_from_vap_index(vap_index, interface_name) != RETURN_OK) {
+        return NULL;
+    }
+    snprintf(nvram_name, sizeof(nvram_name), "%s_%s", interface_name, suffix);
+#if defined(WLDM_21_2)
+    return wlcsm_nvram_get(nvram_name);
+#else
+    return nvram_get(nvram_name);
+#endif
+}
+
+static int platform_set_mbo_ap_enable(char *ifname, int32_t enable)
+{
+    uint8_t buf[sizeof(bcm_iov_buf_t) + BCM_XTLV_HDR_SIZE + sizeof(enable)];
+    bcm_iov_buf_t *iov_buf = (bcm_iov_buf_t *)buf;
+    bcm_xtlv_t *xtlv = (bcm_xtlv_t *)iov_buf->data;
+
+    memset(buf, 0, sizeof(buf));
+    iov_buf->version = WL_MBO_IOV_VERSION;
+    iov_buf->id = WL_MBO_CMD_AP_ENAB;
+    xtlv->id = WL_MBO_XTLV_AP_ENAB;
+    xtlv->len = sizeof(enable);
+    memcpy(xtlv->data, &enable, sizeof(enable));
+    iov_buf->len = BCM_XTLV_HDR_SIZE + sizeof(enable);
+    return wl_iovar_set(ifname, "mbo", iov_buf, sizeof(bcm_iov_buf_t) + iov_buf->len);
+}
+
+void platform_set_repurposed_bss_profile(wifi_interface_info_t *interface,
+    const wifi_vap_info_t *vap)
+{
+    int profile_index, mbo_enable = 1, bfe_cap = -1;
+    unsigned int i;
+    bool role;
+    char *value;
+
+    if (interface == NULL || !wifi_hal_is_private_2g_target(vap)) {
+        return;
+    }
+    role = wifi_hal_is_repurposed_private_2g(vap);
+    profile_index = role ? get_private_2g_vap_index() : (int)vap->vap_index;
+    if (profile_index < 0) {
+        wifi_hal_error_print("%s:%d: no private 2.4 GHz VAP, BSS profile of %s unchanged\n",
+            __func__, __LINE__, interface->name);
+        return;
+    }
+
+    value = platform_bss_nvram_get(profile_index, "mbo_enable");
+    if (value != NULL && value[0] != '\0') {
+        mbo_enable = atoi(value) ? 1 : 0;
+    }
+    value = platform_bss_nvram_get(profile_index, "txbf_bfe_cap");
+    if (value != NULL && value[0] != '\0' && strtoul(value, NULL, 0) != 2) {
+        bfe_cap = (int)strtoul(value, NULL, 0);
+    }
+
+    wifi_hal_dbg_print("%s:%d: %s: role:%d mbo ap_enable %d, txbf_bfe_cap %d (BSS profile of vap "
+        "%d)\n", __func__, __LINE__, interface->name, role, mbo_enable, bfe_cap, profile_index);
+    if (platform_set_mbo_ap_enable(interface->name, mbo_enable) < 0) {
+        wifi_hal_error_print("%s:%d: %s: failed to set mbo ap_enable %d, err: %d (%s)\n", __func__,
+            __LINE__, interface->name, mbo_enable, errno, strerror(errno));
+    }
+    if (wl_iovar_set(interface->name, "txbf_bfe_cap", &bfe_cap, sizeof(bfe_cap)) < 0) {
+        wifi_hal_error_print("%s:%d: %s: failed to set txbf_bfe_cap %d, err: %d (%s)\n", __func__,
+            __LINE__, interface->name, bfe_cap, errno, strerror(errno));
+    }
+    for (i = 0; i < sizeof(g_wl_runtime_params) / sizeof(g_wl_runtime_params[0]); i++) {
+        const wl_runtime_params_t *param = &g_wl_runtime_params[i];
+        int setting, ret;
+
+        if (param->bss_default == NULL) {
+            continue;
+        }
+        setting = (int)strtol(role ? param->param_val : param->bss_default, NULL, 0);
+        ret = (param->bss_ioctl != 0) ?
+            wl_ioctl(interface->name, param->bss_ioctl, &setting, sizeof(setting)) :
+            wl_iovar_set(interface->name, param->param_name, &setting, sizeof(setting));
+        if (ret < 0) {
+            wifi_hal_error_print("%s:%d: %s: failed to set %s %d, err: %d (%s)\n", __func__,
+                __LINE__, interface->name, param->param_name, setting, errno, strerror(errno));
+        } else {
+            wifi_hal_dbg_print("%s:%d: %s: %s %d\n", __func__, __LINE__, interface->name,
+                param->param_name, setting);
+        }
+    }
+}
+
 int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
 {
+    int ret = RETURN_OK;
+
     wifi_hal_dbg_print("%s:%d: Enter radio index:%d\n", __func__, __LINE__, r_index);
     int  index = 0, l_wps_state = 0;
+    wifi_wps_t nvram_wps;
     char temp_buff[256];
     char param_name[NVRAM_NAME_SIZE];
     char interface_name[8];
@@ -2581,9 +2723,14 @@ int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
                 wifi_hal_info_print("%s is repurposed to %s hence not setting in nvram \n",map->vap_array[index].vap_name,map->vap_array[index].repurposed_vap_name);
             }
 
+            nvram_wps = map->vap_array[index].u.bss_info.wps;
+            if (wifi_hal_is_repurposed_private_2g(&map->vap_array[index])) {
+                memset(&nvram_wps, 0, sizeof(nvram_wps));
+            }
+
             memset(temp_buff, 0 ,sizeof(temp_buff));
             prepare_param_name(param_name, interface_name, "_wps_mode");
-            if (map->vap_array[index].u.bss_info.wps.enable) {
+            if (nvram_wps.enable) {
                 strcpy(temp_buff, "enabled");
             } else {
                 strcpy(temp_buff, "disabled");
@@ -2591,14 +2738,14 @@ int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
             set_string_nvram_param(param_name, temp_buff);
 
             prepare_param_name(param_name, interface_name, "_wps_device_pin");
-            set_string_nvram_param(param_name, map->vap_array[index].u.bss_info.wps.pin);
+            set_string_nvram_param(param_name, nvram_wps.pin);
 
             memset(temp_buff, 0 ,sizeof(temp_buff));
             prepare_param_name(param_name, interface_name, "_wps_method_enabled");
-            wps_enum_to_string(map->vap_array[index].u.bss_info.wps.methods, temp_buff, sizeof(temp_buff));
+            wps_enum_to_string(nvram_wps.methods, temp_buff, sizeof(temp_buff));
             set_string_nvram_param(param_name, temp_buff);
 
-            l_wps_state = map->vap_array[index].u.bss_info.wps.enable ? WPS_STATE_CONFIGURED : 0;
+            l_wps_state = nvram_wps.enable ? WPS_STATE_CONFIGURED : 0;
             /* WPS is not supported in 6G */
             if (radio->oper_param.band == WIFI_FREQUENCY_6_BAND) {
                 l_wps_state = 0;
@@ -2736,7 +2883,11 @@ int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
 #endif /* FEATURE_HOSTAP_MGMT_FRAME_CTRL */
 
     if (_platform_init_done) {
-        platform_vap_enable_update(map, 1, -1, NULL); /* Bring all VAPs up, including MLDs */
+        if (platform_vap_enable_update(map, 1, -1, NULL) == RETURN_ERR) {
+            wifi_hal_error_print("%s:%d: radio index:%d repurposed VAP not brought up\n", __func__,
+                __LINE__, r_index);
+            ret = RETURN_ERR;
+        }
 #if defined(FEATURE_HOSTAP_MGMT_FRAME_CTRL)
         platform_beacon_update(r_index, map, old_mld_unit);
 #endif /* FEATURE_HOSTAP_MGMT_FRAME_CTRL */
@@ -2746,7 +2897,7 @@ int platform_create_vap(wifi_radio_index_t r_index, wifi_vap_info_map_t *map)
     platform_beacon_update(r_index, map, NULL);
 #endif /* FEATURE_HOSTAP_MGMT_FRAME_CTRL */
 #endif /* MLO_ENAB */
-    return 0;
+    return ret;
 }
 
 int platform_pre_create_vap(wifi_radio_index_t index, wifi_vap_info_map_t *map)
