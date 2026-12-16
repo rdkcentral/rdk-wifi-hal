@@ -130,6 +130,15 @@ int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationPa
 
 int platform_create_vap(wifi_radio_index_t index, wifi_vap_info_map_t *map)
 {
+    if (map == NULL) {
+        wifi_hal_error_print("%s:%d: wifi_vap_info_map_t *map is NULL\n", __func__, __LINE__);
+        return -1;
+    }
+    if (map->num_vaps > MAX_NUM_VAP_PER_RADIO) {
+        wifi_hal_error_print("%s:%d: invalid num_vaps %u\n", __func__, __LINE__, map->num_vaps);
+        return -1;
+    }
+
 #if (HOSTAPD_VERSION >= 211)
     wifi_vap_info_t *vap;
     wifi_interface_info_t *interface;
@@ -162,6 +171,10 @@ int platform_create_vap(wifi_radio_index_t index, wifi_vap_info_map_t *map)
 
         /* beacon has to be set twice to make it broadcast */
         hapd = &interface->u.ap.hapd;
+        if (hapd->mld == NULL) {
+            wifi_hal_error_print("%s:%d: no mld for vap_index %d\n", __func__, __LINE__, vap->vap_index);
+            continue;
+        }
         for_each_mld_link(link_bss, hapd) {
             if (ieee802_11_set_beacon(link_bss) != 0) {
                 wifi_hal_error_print("%s:%d: Failed to set beacon for interface: %s link id: %d\n",
@@ -361,6 +374,16 @@ int platform_pre_create_vap(wifi_radio_index_t index, wifi_vap_info_map_t *map)
         }
 
 #if defined(CONFIG_IEEE80211BE) && defined(CONFIG_GENERIC_MLO)
+        /* Non-EHT radios cannot host an MLD link, including on later VAP updates. */
+        wifi_radio_info_t *radio = get_radio_by_rdk_index(index);
+        if (radio == NULL) {
+            wifi_hal_error_print("%s:%d: radio index %d not found\n", __func__, __LINE__, index);
+            return -1;
+        }
+        if ((radio->oper_param.variant & WIFI_80211_VARIANT_BE) == 0) {
+            vap->u.bss_info.mld_info.common_info.mld_enable = false;
+        }
+
         // Prevent modifications of MLD_Addr and link ID
         memcpy(vap->u.bss_info.mld_info.common_info.mld_addr,
             interface->vap_info.u.bss_info.mld_info.common_info.mld_addr, sizeof(mac_address_t));
@@ -1099,4 +1122,3 @@ int update_hostap_mlo(wifi_interface_info_t *interface)
     return 0;
 }
 #endif /* CONFIG_IEEE80211BE && CONFIG_MLO */
-

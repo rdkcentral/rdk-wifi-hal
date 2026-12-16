@@ -542,6 +542,7 @@ typedef struct wifi_interface_info_t {
     wifi_vap_info_t vap_info;
     bool vap_initialized;
     bool bss_started;
+    bool repurposed_role_involved;
     bool vap_configured; // important flag, flag = true means that hostap is configured for this and
                          // interface is ready to receive 802.11 data frames
     bool bridge_configured;
@@ -810,6 +811,8 @@ typedef int    (* platform_set_dfs_t)(wifi_radio_index_t index, wifi_radio_opera
 typedef int    (* platform_get_radio_caps_t)(wifi_radio_index_t index);
 typedef int    (* platform_get_RegDomain_t)(wifi_radio_index_t index, uint *reg_domain);
 typedef int    (* platform_set_beacon_prot_t)(uint apIndex, bool enabled);
+typedef void   (* platform_set_repurposed_bss_profile_t)(wifi_interface_info_t *interface,
+    const wifi_vap_info_t *vap);
 
 int wifi_hal_parse_rrm_beacon_rep(wifi_interface_info_t *interface, char *buff,
         size_t len, struct rrm_measurement_beacon_report *meas_rep);
@@ -899,6 +902,7 @@ typedef struct {
     platform_get_radio_caps_t         platform_get_radio_caps_fn;
     platform_get_RegDomain_t platform_get_RegDomain_fn;
     platform_set_beacon_prot_t platform_set_beacon_prot_fn;
+    platform_set_repurposed_bss_profile_t platform_set_repurposed_bss_profile_fn;
 } wifi_driver_info_t;
 
 typedef enum bm_sta_rssi_type {
@@ -1275,6 +1279,12 @@ int wifi_drv_send_mlme(void *priv, const u8 *data,
 #endif
 
 BOOL is_wifi_hal_vap_private(UINT ap_index);
+bool is_wifi_hal_vap_hotspot_secure_2g(unsigned int ap_index);
+int get_private_2g_vap_index(void);
+#define WIFI_REPURPOSED_PRIVATE_2G_NAME "private_ssid_2g_compat"
+bool wifi_hal_is_private_2g_target(const wifi_vap_info_t *vap);
+bool wifi_hal_is_repurposed_private_2g(const wifi_vap_info_t *vap);
+bool wifi_hal_repurposed_private_2g_valid(const wifi_vap_info_t *vap);
 BOOL is_wifi_hal_vap_xhs(UINT ap_index);
 BOOL is_wifi_hal_vap_hotspot(UINT ap_index);
 BOOL is_wifi_hal_vap_hotspot_open(UINT ap_index);
@@ -1315,11 +1325,9 @@ time_t get_boot_time_in_sec(void);
 int get_total_num_of_vaps(void);
 int wifi_setQamPlus(void *priv);
 int wifi_setApRetrylimit(void *priv);
-int configure_vap_name_basedon_colocated_mode(char *ifname, int colocated_mode);
 int json_parse_string(const char* file_name, const char *item_name, char *val, size_t len);
 int json_parse_integer(const char* file_name, const char *item_name, int *val);
 int json_parse_boolean(const char* file_name, const char *item_name, bool *val);
-bool get_ifname_from_mac(const mac_address_t *mac, char *ifname);
 int wifi_hal_configure_sta_4addr_to_bridge(wifi_interface_info_t *interface, int add);
 int wifi_convert_freq_band_to_radio_index(int band, int *radio_index);
 struct wpa_ssid *get_wifi_wpa_current_ssid(wifi_interface_info_t *interface);
@@ -1437,6 +1445,8 @@ extern int platform_get_sta_measurements(void *priv, const u8 *sta_addr, struct 
 extern int platform_set_dfs(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam);
 extern int platform_get_reg_domain(wifi_radio_index_t radioIndex, UINT *reg_domain);
 extern int platform_set_beacon_prot(uint apIndex, bool isEnabled);
+extern void platform_set_repurposed_bss_profile(wifi_interface_info_t *interface,
+    const wifi_vap_info_t *vap);
 
 #if defined(VNTXER5_PORT)
 INT platform_create_interface_attributes(struct nl_msg **msg_ptr, wifi_radio_info_t *radio,
@@ -1484,6 +1494,7 @@ platform_set_dfs_t                  get_platform_dfs_set_fn();
 platform_get_radio_caps_t           get_platform_get_radio_caps_fn();
 platform_get_RegDomain_t get_platform_get_RegDomain_fn();
 platform_set_beacon_prot_t get_platform_set_beacon_prot_fn();
+platform_set_repurposed_bss_profile_t get_platform_set_repurposed_bss_profile_fn();
 
 INT wifi_hal_wps_event(wifi_wps_event_t data);
 INT wifi_hal_get_default_wps_pin(char *pin);
@@ -1527,6 +1538,7 @@ bool is_chan_freq_supported_on_radio(wifi_radio_info_t *radio, int freq);
 int bw_enum_to_mhz(wifi_channelBandwidth_t chwid);
 uint16_t freq_to_primary(uint16_t freq, wifi_channelBandwidth_t chwid);
 enum nl80211_band wifi_freq_band_to_nl80211_band(wifi_freq_bands_t band);
+int get_band_index(enum nl80211_band band);
 enum nl80211_band get_nl80211_band_from_rdk_radio_index(unsigned int rdk_radio_index);
 const char* get_chan_dfs_state(struct hostapd_channel_data *chan);
 
@@ -1599,6 +1611,7 @@ unsigned int get_band_info_from_rdk_radio_index(unsigned int rdk_radio_index);
 int get_backhaul_sta_ifname_from_radio_index(wifi_radio_index_t index, char *ifname_out,
     size_t ifname_out_len);
 int bw_to_nl80211_chan_width(int bw, int cf2);
+void print_channel_list(wifi_radio_info_t *radio);
 
 #ifdef MXL_WIFI
 static inline int mxl_clamp(int val, int min_val, int max_val)

@@ -137,10 +137,7 @@ INT wifi_hal_getHalCapability(wifi_hal_capability_t *hal)
     wifi_vap_info_t *vap;
     unsigned int radio_band = 0;
     char output[256] = {0};
-    mac_addr_str_t al_ctrl_mac;
-    char ifname[100] = {0};
     int ret = 0, colocated_mode;
-    bool interface_found = false;
     size_t len;
 
     NULL_PTR_ASSERT(hal);
@@ -267,23 +264,6 @@ INT wifi_hal_getHalCapability(wifi_hal_capability_t *hal)
     }
     to_mac_bytes(output,hal->wifi_prop.cm_mac);
 #endif
-
-
-    memset(output, '\0', sizeof(output));
-#if defined(_PLATFORM_BANANAPI_R4_)
-    if (get_mac_address("erouter0", hal->wifi_prop.al_1905_mac) != RETURN_OK) {
-       if (get_mac_address("eth0", hal->wifi_prop.al_1905_mac) != RETURN_OK) {
-            wifi_hal_error_print("%s:%d: Unable to get AL mac address\n", __func__, __LINE__);
-            memset(hal->wifi_prop.al_1905_mac, 0, sizeof(hal->wifi_prop.al_1905_mac));
-       }
-    }
-#else
-    if (get_mac_address("eth0", hal->wifi_prop.al_1905_mac) != RETURN_OK) {
-        wifi_hal_error_print("%s:%d: Unable to get AL mac address\n", __func__, __LINE__);
-        memset(hal->wifi_prop.al_1905_mac, 0, sizeof(hal->wifi_prop.al_1905_mac));
-    }
-#endif
-
 #elif (defined(_PLATFORM_RASPBERRYPI_))
    /* Copy device manufacturer,model,serial no and software version to here */
     memset(output, '\0', sizeof(output));
@@ -318,11 +298,6 @@ INT wifi_hal_getHalCapability(wifi_hal_capability_t *hal)
         memset(hal->wifi_prop.cm_mac, 0, sizeof(hal->wifi_prop.cm_mac));
     }
 
-    memset(output, '\0', sizeof(output));
-    if (get_mac_address("eth0", hal->wifi_prop.al_1905_mac) != RETURN_OK) {
-        wifi_hal_error_print("%s:%d: Unable to get AL mac address\n", __func__, __LINE__);
-        memset(hal->wifi_prop.al_1905_mac, 0, sizeof(hal->wifi_prop.al_1905_mac));
-    }
 #endif
 
     if (access(EASYMESH_OFF_FLAG, F_OK) == 0) {
@@ -332,61 +307,22 @@ INT wifi_hal_getHalCapability(wifi_hal_capability_t *hal)
         if (errno != ENOENT) {
             wifi_hal_error_print("%s:%d: access(%s) failed: %s\n", __func__, __LINE__, EASYMESH_OFF_FLAG, strerror(errno));
         }
-    /* Read the al_mac address from EM_CFG_FILE */
-    ret = json_parse_string(EM_CFG_FILE, "Al_MAC_ADDR", al_ctrl_mac, sizeof(al_ctrl_mac));
-    if (ret == 0) {
-        to_mac_bytes(al_ctrl_mac, hal->wifi_prop.al_1905_mac);
-        wifi_hal_dbg_print("%s:%d al_mac %s read from json file:%s.\n", __func__, __LINE__,
-            al_ctrl_mac, EM_CFG_FILE);
-    } else {
-        wifi_hal_error_print("%s:%d: Unable to read al_mac from json file:%s, error:%d\n", __func__,
-            __LINE__, EM_CFG_FILE, ret);
-        memset(hal->wifi_prop.al_1905_mac, 0, sizeof(hal->wifi_prop.al_1905_mac));
-        hal->wifi_prop.colocated_mode = -1;
-    }
-
     /* Read the collocated mode from EM_CFG_FILE*/
     ret = json_parse_integer(EM_CFG_FILE, "Colocated_Mode", &colocated_mode);
-    if (ret == 0) {
+    if (ret == 0 && (colocated_mode == 0 || colocated_mode == 1)) {
         hal->wifi_prop.colocated_mode = colocated_mode;
-        interface_found = get_ifname_from_mac((mac_address_t *)hal->wifi_prop.al_1905_mac, ifname);
-        /* Based on the value of colocated_mode and the interface obtained from almac_address
-           Configure the vap_name appropriately */
-        if (interface_found == true) {
-            if (strncmp(ifname, "eth", strlen("eth")) != 0 &&
-                strncmp(ifname, "lo", strlen("lo")) != 0 &&
-                strncmp(ifname, "lan", strlen("lan")) != 0 &&
-                strncmp(ifname, "brlan", strlen("brlan")) != 0) {
-                /* interface is not an ethernet and not an loopback interface */
-                if (configure_vap_name_basedon_colocated_mode(ifname,
-                        hal->wifi_prop.colocated_mode) != 0) {
-                    wifi_hal_error_print(
-                        "%s:%d Error configuring vapname for interface:%s, colocated_mode:%d",
-                        __func__, __LINE__, ifname, hal->wifi_prop.colocated_mode);
-                    hal->wifi_prop.colocated_mode = -1;
-                }
-            } else {
-                /* almac_address is either ethernet or loopback, nothing to be done*/
-            }
-        } else {
-            /* al_mac address configured is incorrect, reset the al_1905_mac to 0*/
-            wifi_hal_error_print("%s:%d: No interface found for al_mac address:%s\n", __func__,
-                __LINE__, to_mac_str(hal->wifi_prop.al_1905_mac, al_ctrl_mac));
-            memset(hal->wifi_prop.al_1905_mac, 0, sizeof(hal->wifi_prop.al_1905_mac));
-            hal->wifi_prop.colocated_mode = -1;
-        }
     } else {
-        wifi_hal_error_print("%s:%d: Unable to read colocated_mode from json file:%s, error:%d\n",
-            __func__, __LINE__, EM_CFG_FILE, ret);
+        wifi_hal_error_print("%s:%d: Invalid or unreadable colocated_mode:%d in json file:%s, error:%d\n",
+            __func__, __LINE__, colocated_mode, EM_CFG_FILE, ret);
         hal->wifi_prop.colocated_mode = -1;
     }
     } /* EASYMESH_OFF_FLAG not present */
 
     wifi_hal_info_print("%s:%d: serialNo=%s, ModelName=%s,sw_version=%s, manufacturer=%s "
-                        "al_mac_addr=%s colocated_mode:%d\n",
+                        "colocated_mode:%d\n",
         __func__, __LINE__, hal->wifi_prop.serialNo, hal->wifi_prop.manufacturerModel,
         hal->wifi_prop.software_version, hal->wifi_prop.manufacturer,
-        to_mac_str(hal->wifi_prop.al_1905_mac, al_ctrl_mac), hal->wifi_prop.colocated_mode);
+        hal->wifi_prop.colocated_mode);
 
     for (i = 0; i < hal->wifi_prop.numRadios; i++) {
         radio_band = 0;
@@ -767,6 +703,9 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
     wifi_radio_operationParam_t *old_operationParam = NULL;
     platform_set_radio_pre_init_t set_radio_pre_init_fn;
     bool is_channel_changed;
+#ifdef BANANA_PI_PORT
+    bool transmit_power_updated = false;
+#endif
     int ret;
 
 #ifdef CMXB7_PORT
@@ -1034,7 +973,15 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
         radio->oper_param.autoChannelEnabled = operationParam->autoChannelEnabled;
         if (old_operationParam->transmitPower != operationParam->transmitPower) {
             wifi_hal_info_print("%s:%d: OldTransmitPower:%d, NewTransmitPower:%d updating\n", __func__, __LINE__, old_operationParam->transmitPower, operationParam->transmitPower);
+#ifdef BANANA_PI_PORT
+            if (wifi_hal_setRadioTransmitPower(index, operationParam->transmitPower) != RETURN_OK) {
+                wifi_hal_error_print("%s:%d: Error setting transmit power\n", __func__, __LINE__);
+                goto reload_config;
+            }
+            transmit_power_updated = true;
+#else
             (void)wifi_hal_setRadioTransmitPower(index, operationParam->transmitPower);
+#endif
         }
         radio->oper_param.transmitPower = operationParam->transmitPower;
 		radio->oper_param.DfsEnabledBootup = operationParam->DfsEnabledBootup;
@@ -1100,6 +1047,11 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
                         memcpy((unsigned char *)&radio->oper_param,
                             (unsigned char *)old_operationParam,
                             sizeof(wifi_radio_operationParam_t));
+#ifdef BANANA_PI_PORT
+                        if (transmit_power_updated) {
+                            radio->oper_param.transmitPower = operationParam->transmitPower;
+                        }
+#endif
                         free(old_operationParam);
                         old_operationParam = NULL;
                         return RETURN_ERR;
@@ -1454,6 +1406,37 @@ int get_sta_4addr_status(bool *sta_4addr)
     return json_parse_boolean(EM_CFG_FILE, "sta_4addr_mode_enabled", sta_4addr);
 }
 
+static void wifi_hal_private_2g_apply_failed(wifi_interface_info_t *interface, const char *step)
+{
+    if (interface == NULL) {
+        return;
+    }
+    wifi_hal_error_print("%s:%d: interface:%s role change failed (%s): BSS stopped, unbridged and "
+        "disabled\n", __func__, __LINE__, interface->name, step);
+    interface->vap_info.u.bss_info.enabled = false;
+    if (interface->bss_started) {
+        reload_interface(interface);
+    }
+    nl80211_interface_enable(interface->name, false);
+    nl80211_remove_from_bridge(interface->name);
+    interface->in_reconf = false;
+}
+
+static int wifi_hal_private_2g_activate(wifi_interface_info_t *interface,
+    const wifi_radio_info_t *radio)
+{
+    wifi_vap_info_t *vap = &interface->vap_info;
+
+    interface->in_reconf = false;
+    wifi_hal_dbg_print("%s:%d: interface:%s radio configured:%d enabled:%d bss enabled:%d\n",
+        __func__, __LINE__, interface->name, radio->configured, radio->oper_param.enable,
+        vap->u.bss_info.enabled);
+    if (radio->configured && radio->oper_param.enable && vap->u.bss_info.enabled) {
+        return nl80211_interface_enable(interface->name, true);
+    }
+    return RETURN_OK;
+}
+
 #if defined(EASY_MESH_NODE) && defined(CONFIG_IEEE80211BE) && defined(CONFIG_GENERIC_MLO)
 static void sync_radio_channel_with_sta_mlo_link(wifi_radio_info_t *target_radio)
 {
@@ -1531,9 +1514,13 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
     platform_pre_create_vap_t pre_set_vap_params_fn;
     platform_create_vap_t set_vap_params_fn;
     platform_set_beacon_prot_t set_vap_beacon_prot_fn;
+    platform_set_repurposed_bss_profile_t set_repurposed_bss_profile_fn;
     unsigned int i;
     char msg[2048];
     int ret = RETURN_OK;
+    bool repurposed_apply = false;
+    bool repurposed_request = false;
+    const char *failed_step = NULL;
 #ifdef NL80211_ACL
     int set_acl = 0;
 #else
@@ -1549,6 +1536,46 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
 
     RADIO_INDEX_ASSERT(index);
     NULL_PTR_ASSERT(map);
+
+    if (map->num_vaps > MAX_NUM_VAP_PER_RADIO) {
+        return WIFI_HAL_INVALID_ARGUMENTS;
+    }
+    for (i = 0; i < map->num_vaps; i++) {
+        vap = &map->vap_array[i];
+        if (strncmp(vap->repurposed_vap_name, WIFI_REPURPOSED_PRIVATE_2G_NAME,
+                sizeof(vap->repurposed_vap_name)) != 0) {
+            continue;
+        }
+        if (!wifi_hal_repurposed_private_2g_valid(vap) ||
+            !is_wifi_hal_vap_hotspot_secure_2g(vap->vap_index) || vap->radio_index != index) {
+            wifi_hal_error_print("%s:%d: vap index:%d name:%s on radio index:%d (vap radio:%d) "
+                "invalid repurposed private VAP request: wps:%d mld:%d btm:%d hotspot:%d "
+                "enabled:%d bridge:'%s'\n", __func__, __LINE__, vap->vap_index, vap->vap_name,
+                index, vap->radio_index, vap->u.bss_info.wps.enable,
+                vap->u.bss_info.mld_info.common_info.mld_enable,
+                vap->u.bss_info.bssTransitionActivated, vap->u.bss_info.bssHotspot,
+                vap->u.bss_info.enabled, vap->bridge_name);
+            return WIFI_HAL_INVALID_ARGUMENTS;
+        }
+        wifi_hal_dbg_print("%s:%d: vap index:%d name:%s radio index:%d role request: enabled:%d "
+            "bridge:%s security mode:%d encr:%d mac filter:%d/%d\n", __func__, __LINE__,
+            vap->vap_index, vap->vap_name, index, vap->u.bss_info.enabled, vap->bridge_name,
+            vap->u.bss_info.security.mode, vap->u.bss_info.security.encr,
+            vap->u.bss_info.mac_filter_enable, vap->u.bss_info.mac_filter_mode);
+        repurposed_request = true;
+    }
+
+    if (repurposed_request) {
+        for (i = 0; i < map->num_vaps; i++) {
+            vap = &map->vap_array[i];
+            if (vap->vap_mode == wifi_vap_mode_ap &&
+                validate_wifi_interface_vap_info_params(vap, msg, sizeof(msg)) != RETURN_OK) {
+                wifi_hal_error_print("%s:%d: vap index:%d of the role request map: %s\n", __func__,
+                    __LINE__, vap->vap_index, msg);
+                return WIFI_HAL_INVALID_ARGUMENTS;
+            }
+        }
+    }
 
     radio = get_radio_by_rdk_index(index);
     if (radio == NULL) {
@@ -1566,16 +1593,29 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
     if ((pre_set_vap_params_fn = get_platform_pre_create_vap_fn()) != NULL) {
         wifi_hal_info_print("%s:%d: radio index:%d pre-create vap\n", __func__, __LINE__,
             radio->index);
-        pre_set_vap_params_fn(index, map);
+        ret = pre_set_vap_params_fn(index, map);
+        if (ret != RETURN_OK) {
+            wifi_hal_error_print("%s:%d: radio index:%d pre-create vap failed rc:%d\n", __func__,
+                __LINE__, index, ret);
+            if (repurposed_request) {
+                wifi_hal_error_print("%s:%d: radio index:%d platform pre-create failed:%d\n",
+                    __func__, __LINE__, index, ret);
+            }
+            return ret;
+        }
     }
 
     for (i = 0; i < map->num_vaps; i++) {
         vap = &map->vap_array[i];
-        if (vap->vap_mode == wifi_vap_mode_ap) {
+        if (!repurposed_request && vap->vap_mode == wifi_vap_mode_ap) {
             if (validate_wifi_interface_vap_info_params(vap, msg, sizeof(msg)) != RETURN_OK) {
                 wifi_hal_error_print("%s:%d:Failed to validate interface vap_info params for "
                                      "vap_index: %d on radio index: %d. %s\n",
                     __func__, __LINE__, vap->vap_index, index, msg);
+                interface = get_interface_by_vap_index(vap->vap_index);
+                if (interface != NULL && wifi_hal_is_repurposed_private_2g(&interface->vap_info)) {
+                    wifi_hal_private_2g_apply_failed(interface, "validate the configuration");
+                }
                 return WIFI_HAL_INVALID_ARGUMENTS;
             }
         }
@@ -1593,14 +1633,62 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
             vap->vap_index, vap->vap_name);
 
         interface = get_interface_by_vap_index(vap->vap_index);
+        repurposed_apply = wifi_hal_is_repurposed_private_2g(vap) ||
+            (interface != NULL && wifi_hal_is_repurposed_private_2g(&interface->vap_info));
+        if (repurposed_apply) {
+            bool held = interface != NULL && wifi_hal_is_repurposed_private_2g(&interface->vap_info);
+
+            wifi_hal_dbg_print("%s:%d: vap index:%d %s the repurposed private role: interface:%s "
+                "bss_started:%d vap_initialized:%d\n", __func__, __LINE__, vap->vap_index,
+                !held ? "takes" : (wifi_hal_is_repurposed_private_2g(vap) ? "keeps" : "leaves"),
+                interface != NULL ? interface->name : "(new)",
+                interface != NULL && interface->bss_started,
+                interface != NULL && interface->vap_initialized);
+        }
         if (interface == NULL) {
             wifi_hal_info_print("%s:%d:vap index:%d vap_name = %s create interface\n", __func__, __LINE__,
                 vap->vap_index, vap->vap_name);
             if ((nl80211_create_interface(radio, vap, &interface) != 0) || (interface == NULL)) {
                 wifi_hal_error_print("%s:%d: vap index:%d failed to create interface\n", __func__,
                     __LINE__, vap->vap_index);
+                if (repurposed_apply) {
+                    wifi_hal_error_print("%s:%d: vap index:%d failed to create the interface\n",
+                        __func__, __LINE__, vap->vap_index);
+                    return RETURN_ERR;
+                }
                 continue;
             }
+        }
+
+        if (repurposed_apply) {
+#if defined(RDKB_ONE_WIFI_PROD)
+            char accelerated_ifname[IFNAMSIZ];
+#endif
+            interface->repurposed_role_involved = true;
+            if (interface->bss_started && reload_interface(interface) != RETURN_OK) {
+                failed_step = "stop the BSS";
+                goto vap_apply_failed;
+            }
+            if (nl80211_interface_enable(interface->name, false) != RETURN_OK ||
+                nl80211_remove_from_bridge(interface->name) != RETURN_OK) {
+                failed_step = "take the interface down and out of its bridge";
+                goto vap_apply_failed;
+            }
+#if defined(RDKB_ONE_WIFI_PROD)
+            snprintf(accelerated_ifname, sizeof(accelerated_ifname), "%sxl", interface->name);
+            if (if_nametoindex(accelerated_ifname) != 0 &&
+                nl80211_remove_from_bridge(accelerated_ifname) != RETURN_OK) {
+                failed_step = "take the accelerated interface out of its bridge";
+                goto vap_apply_failed;
+            }
+#endif
+            if ((set_repurposed_bss_profile_fn = get_platform_set_repurposed_bss_profile_fn()) !=
+                NULL) {
+                set_repurposed_bss_profile_fn(interface, vap);
+            }
+            wifi_hal_dbg_print("%s:%d: interface:%s stopped and unbridged, applying bridge:'%s' "
+                "enabled:%d\n", __func__, __LINE__, interface->name, vap->bridge_name,
+                vap->u.bss_info.enabled);
         }
 
 #ifdef NL80211_ACL
@@ -1678,7 +1766,9 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
             /* Interface down is causing wdev to get cleared and causing stop_ap to fail in
              * kernel 6.18.26 */
             wifi_hal_info_print("%s:%d: interface:%s set down\n", __func__, __LINE__, interface->name);
-            nl80211_interface_enable(interface->name, false);
+            if (!repurposed_apply) {
+                nl80211_interface_enable(interface->name, false);
+            }
 #endif /* KERNEL_6_18 */
 
 #ifdef CONFIG_GENERIC_MLO
@@ -1701,16 +1791,20 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
         if (nl80211_update_interface(interface) != 0) {
             wifi_hal_error_print("%s:%d: interface:%s failed to set mode %d\n",__func__, __LINE__,
                 interface_name, vap->vap_mode);
+            if (repurposed_apply) {
+                failed_step = "set the interface mode";
+                goto vap_apply_failed;
+            }
             return RETURN_ERR;
         }
 
         wifi_hal_info_print("%s:%d: interface:%s radio configured:%d radio enabled:%d\n",
             __func__, __LINE__, interface_name, radio->configured, radio->oper_param.enable);
 #ifdef CONFIG_GENERIC_MLO
-        if (radio->oper_param.enable &&
+        if (!repurposed_apply && radio->oper_param.enable &&
             ((vap->vap_mode == wifi_vap_mode_sta) || radio->configured)) {
 #else
-        if (radio->configured && radio->oper_param.enable) {
+        if (!repurposed_apply && radio->configured && radio->oper_param.enable) {
 #endif /* CONFIG_GENERIC_MLO */
             wifi_hal_info_print("%s:%d: interface:%s set up\n", __func__, __LINE__,
                 interface_name);
@@ -1747,6 +1841,10 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
 #endif
                     wifi_hal_error_print("%s:%d: interface:%s failed to create bridge:%s\n",
                         __func__, __LINE__, interface_name, vap->bridge_name);
+                    if (repurposed_apply) {
+                        failed_step = "add the interface to its bridge";
+                        goto vap_apply_failed;
+                    }
                     continue;
                 }
                 wifi_hal_info_print("%s:%d: interface:%s set bridge %s up\n", __func__, __LINE__,
@@ -1754,6 +1852,10 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                 if (nl80211_interface_enable(vap->bridge_name, true) != 0) {
                     wifi_hal_error_print("%s:%d: interface:%s failed to set bridge %s up\n",
                         __func__, __LINE__, interface_name, vap->bridge_name);
+                    if (repurposed_apply) {
+                        failed_step = "set the bridge up";
+                        goto vap_apply_failed;
+                    }
                     continue;
                 }
             }
@@ -1763,7 +1865,16 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
             if (update_hostap_interface_params(interface) != RETURN_OK) {
                 wifi_hal_error_print("%s:%d: interface:%s failed to update hostapd params\n",
                     __func__, __LINE__, interface_name);
+                if (repurposed_apply) {
+                    failed_step = "update the hostapd parameters";
+                    goto vap_apply_failed;
+                }
                 return RETURN_ERR;
+            }
+
+            if (repurposed_apply && wifi_hal_private_2g_activate(interface, radio) != RETURN_OK) {
+                failed_step = "set the interface up";
+                goto vap_apply_failed;
             }
 
 #ifdef QCOM_ATH12K_PORT
@@ -1796,6 +1907,10 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                         interface->beacon_set = 0;
                         ret = start_bss(interface);
                         interface->bss_started = true;
+                        if (repurposed_apply && ret != RETURN_OK) {
+                            failed_step = "start the BSS";
+                            goto vap_apply_failed;
+                        }
                     }
                 } else {
                     ret = reload_vap_configuration(interface);
@@ -1807,6 +1922,10 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                 if (update_hostap_interfaces(radio)!= RETURN_OK) {
                     wifi_hal_error_print("%s:%d: radio index:%d failed to update hostapd "
                         "interfaces\n", __func__, __LINE__, radio->index);
+                    if (repurposed_apply) {
+                        failed_step = "update the hostapd interfaces";
+                        goto vap_apply_failed;
+                    }
                     return RETURN_ERR;
                 }
                 if (vap->u.bss_info.enabled && radio->configured && radio->oper_param.enable) {
@@ -1815,6 +1934,10 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                     interface->beacon_set = 0;
                     ret = start_bss(interface);
                     interface->bss_started = true;
+                    if (repurposed_apply && ret != RETURN_OK) {
+                        failed_step = "start the BSS";
+                        goto vap_apply_failed;
+                    }
                 }
             }
             if (radio->configured && radio->oper_param.enable) {
@@ -1840,7 +1963,12 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                         __func__, __LINE__, interface_name, interface->name);
                 }
 #else /* !QCOM_ATH12K_PORT */
-                nl80211_interface_enable(interface_name, vap->u.bss_info.enabled);
+                if (nl80211_interface_enable(interface_name, vap->u.bss_info.enabled) !=
+                        RETURN_OK &&
+                    repurposed_apply) {
+                    failed_step = "set the interface state";
+                    goto vap_apply_failed;
+                }
 #endif /* QCOM_ATH12K_PORT */
 #if (defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)) && defined(CONFIG_MLO)
                 if (radio->oper_param.variant & WIFI_80211_VARIANT_BE)
@@ -1928,7 +2056,16 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
             }
 #endif // EASY_MESH_NODE && BANANA_PI_PORT
 #ifdef NL80211_ACL
-            if (set_acl == 1) {
+            if (repurposed_apply && interface->bss_started) {
+                if (nl80211_set_acl(interface) != RETURN_OK) {
+                    failed_step = "set the ACL";
+                    goto vap_apply_failed;
+                }
+                wifi_hal_dbg_print("%s:%d: interface:%s ACL set: filter:%d mode:%d entries:%d\n",
+                    __func__, __LINE__, interface_name, vap->u.bss_info.mac_filter_enable,
+                    vap->u.bss_info.mac_filter_mode,
+                    interface->acl_map != NULL ? (int)hash_map_count(interface->acl_map) : 0);
+            } else if (set_acl == 1) {
                 nl80211_set_acl(interface);
             }
 #else
@@ -1950,10 +2087,16 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
             if (wifi_setApMacAddressControlMode(vap->vap_index, filtermode) < 0) {
                 wifi_hal_error_print("%s:%d: vap index:%d failed to set mac filter\n", __func__,
                     __LINE__, vap->vap_index);
+                if (repurposed_apply) {
+                    failed_step = "set the mac filter mode";
+                    goto vap_apply_failed;
+                }
                 return RETURN_ERR;
             }
 #endif // NL80211_ACL
-            re_configure_steering_mac_list(interface);
+            if (!wifi_hal_is_repurposed_private_2g(vap)) {
+                re_configure_steering_mac_list(interface);
+            }
 
             wifi_hal_info_print("%s:%d: vap index:%d set power:%d\n",  __func__, __LINE__,
                 vap->vap_index, vap->u.bss_info.mgmtPowerControl);
@@ -1981,12 +2124,36 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
             }
         }
 #endif
+        if (repurposed_apply) {
+            interface->repurposed_role_involved = wifi_hal_is_repurposed_private_2g(vap);
+            wifi_hal_info_print("%s:%d: vap index:%d interface:%s role change applied: role:%d "
+                "bss_started:%d enabled:%d bridge:'%s'\n", __func__, __LINE__, vap->vap_index,
+                interface->name, wifi_hal_is_repurposed_private_2g(vap), interface->bss_started,
+                vap->u.bss_info.enabled, vap->bridge_name);
+        }
+        continue;
+
+    vap_apply_failed:
+        wifi_hal_private_2g_apply_failed(interface, failed_step);
+        return RETURN_ERR;
     }
 
     if ((set_vap_params_fn = get_platform_create_vap_fn()) != NULL) {
         wifi_hal_info_print("%s:%d: radio index:%d post-create vap\n", __func__, __LINE__,
             radio->index);
-        set_vap_params_fn(index, map);
+        int platform_ret = set_vap_params_fn(index, map);
+        if (repurposed_request && platform_ret != RETURN_OK) {
+            wifi_hal_error_print("%s:%d: radio index:%d platform create failed:%d\n", __func__,
+                __LINE__, index, platform_ret);
+            for (i = 0; i < map->num_vaps; i++) {
+                if (wifi_hal_is_repurposed_private_2g(&map->vap_array[i])) {
+                    wifi_hal_private_2g_apply_failed(
+                        get_interface_by_vap_index(map->vap_array[i].vap_index),
+                        "platform create");
+                }
+            }
+            return platform_ret;
+        }
     }
 
     return ret;

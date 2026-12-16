@@ -55,6 +55,9 @@ static unsigned int interface_index_map_size;
 static wifi_interface_name_idex_map_t static_interface_index_map[] = {
 #ifdef RASPBERRY_PI_PORT
 #if defined(PLATFORM_LINUX)
+    /* Raspberry Pi PLATFORM_LINUX: no longer actively used.
+     * Development has moved to Banana Pi and other platforms. This minimal fallback is kept
+     * for backwards compatibility only. For active platforms, InterfaceMap.json is used. */
     {0, 0,  "wlan0",   "",  "brlan0",    0,    0,      "private_ssid_2g"},
 #else
     {0, 0,  "wlan0",   "",  "brlan0",    0,    0,      "private_ssid_2g"},
@@ -529,6 +532,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
 #endif
 
 #ifdef BANANA_PI_PORT // for reference device platforms
@@ -564,6 +568,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
 #endif
 
 #ifdef TCXB7_PORT // for Broadcom based platforms
@@ -599,6 +604,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
 #endif
 
 #ifdef QCOM_ATH12K_PORT // for Qualcomm based platforms
@@ -634,6 +640,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
 #endif /* QCOM_ATH12K_PORT */
 
 #if defined(VNTXER5_PORT)
@@ -669,6 +676,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
 #endif
 
 #ifdef _MERCURY_PRODUCT_REQ_
@@ -704,6 +712,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
 #endif 
 
 #ifdef TCXB8_PORT // for Broadcom based platforms
@@ -739,6 +748,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    platform_set_repurposed_bss_profile,
 #endif
 
 
@@ -775,6 +785,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
 #endif
 
 #ifdef XB10_PORT // for Broadcom based platforms
@@ -815,6 +826,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    platform_set_repurposed_bss_profile,
 #endif
 
 #ifdef SCXER10_PORT // for Broadcom based platforms
@@ -850,6 +862,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    platform_set_repurposed_bss_profile,
 #endif
 
 #ifdef SCXF10_PORT // for Broadcom based platforms
@@ -885,6 +898,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    platform_set_repurposed_bss_profile,
 #endif
 
 #ifdef XER2_PORT // For XER2 Broadcom Platform
@@ -920,6 +934,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    platform_set_repurposed_bss_profile,
 #endif
 
 #ifdef CMXB7_PORT
@@ -955,6 +970,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
 #endif
 
 #ifdef XLE_PORT // for Broadcom XLE
@@ -990,6 +1006,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
 #endif
 
 #ifdef SKYSR213_PORT // for Broadcom HUB6
@@ -1025,6 +1042,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
 #endif
 #ifdef RDKB_ONE_WIFI_PROD // for Broadcom based platforms
     "rdkb",
@@ -1059,6 +1077,7 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
 #endif
     
 };
@@ -1661,6 +1680,58 @@ static unsigned int get_sizeof_radio_interfaces_map(void)
 #else
     return l_radio_interface_map_size;
 #endif
+}
+
+bool is_wifi_hal_vap_hotspot_secure_2g(unsigned int ap_index)
+{
+    unsigned int i;
+
+    for (i = 0; i < get_sizeof_interfaces_index_map(); i++) {
+        if (interface_index_map[i].index == ap_index &&
+            strcmp(interface_index_map[i].vap_name, "hotspot_secure_2g") == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int get_private_2g_vap_index(void)
+{
+    unsigned int i;
+
+    for (i = 0; i < get_sizeof_interfaces_index_map(); i++) {
+        if (strcmp(interface_index_map[i].vap_name, "private_ssid_2g") == 0) {
+            return (int)interface_index_map[i].index;
+        }
+    }
+    return -1;
+}
+
+bool wifi_hal_is_private_2g_target(const wifi_vap_info_t *vap)
+{
+#if defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || \
+    defined(XER2_PORT) || defined(XLE_PORT)
+    return vap != NULL && vap->vap_mode == wifi_vap_mode_ap &&
+        strncmp(vap->vap_name, "hotspot_secure_2g", sizeof(vap->vap_name)) == 0;
+#else
+    (void)vap;
+    return false;
+#endif
+}
+
+bool wifi_hal_is_repurposed_private_2g(const wifi_vap_info_t *vap)
+{
+    return wifi_hal_is_private_2g_target(vap) &&
+        strncmp(vap->repurposed_vap_name, WIFI_REPURPOSED_PRIVATE_2G_NAME,
+            sizeof(vap->repurposed_vap_name)) == 0;
+}
+
+bool wifi_hal_repurposed_private_2g_valid(const wifi_vap_info_t *vap)
+{
+    return wifi_hal_is_repurposed_private_2g(vap) &&
+        !vap->u.bss_info.mld_info.common_info.mld_enable &&
+        !vap->u.bss_info.bssTransitionActivated && !vap->u.bss_info.bssHotspot &&
+        (!vap->u.bss_info.enabled || vap->bridge_name[0] != '\0');
 }
 
 BOOL is_wifi_hal_vap_private(UINT ap_index)
@@ -2351,10 +2422,12 @@ void wifi_hal_update_beacons(wifi_interface_info_t *skip_radio_iface)
         if (skip_radio_iface != NULL && radio_index == skip_radio_iface->vap_info.radio_index) {
             continue;
         }
+
         radio_iter = get_radio_by_rdk_index(radio_index);
-        if (radio_iter == NULL) {
+        if (radio_iter == NULL || radio_iter->oper_param.enable == false) {
             continue;
         }
+
         hash_map_foreach(radio_iter->interface_map, interface_iter) {
             if (interface_iter->vap_info.vap_mode != wifi_vap_mode_ap ||
                 !interface_iter->vap_info.u.bss_info.enabled ||
@@ -4719,6 +4792,11 @@ platform_set_beacon_prot_t get_platform_set_beacon_prot_fn()
     return driver_info.platform_set_beacon_prot_fn;
 }
 
+platform_set_repurposed_bss_profile_t get_platform_set_repurposed_bss_profile_fn()
+{
+    return driver_info.platform_set_repurposed_bss_profile_fn;
+}
+
 bool lsmod_by_name(const char *name)
 {
     FILE *fp = NULL;
@@ -5196,12 +5274,7 @@ int wifi_ieee80211Variant_to_str(char *dest, size_t dest_size, wifi_ieee80211Var
                 } else if (variant & WIFI_80211_VARIANT_AX) {
                     str_list_append(dest, dest_size, "ax");
                 } else {
-                    if (variant & WIFI_80211_VARIANT_AC) {
-                        mode = "ac";
-                    } else {
-                        mode = "n";
-                    }
-                    str_list_append(dest, dest_size, mode);
+                    str_list_append(dest, dest_size, variant & WIFI_80211_VARIANT_AC ? "ac" : "n");
                 }
             }
         } else {
@@ -5830,85 +5903,6 @@ void init_interface_map(void)
 }
 #endif /* CONFIG_WIFI_EMULATOR */
 
-void concat_band_to_vap_name(wifi_vap_name_t vap_name, unsigned int rdk_radio_index)
-{
-    switch (rdk_radio_index) {
-    case 0:
-        strncat((char *)vap_name, "2g", strlen("2g") + 1);
-        break;
-    case 1:
-        strncat((char *)vap_name, "5g", strlen("5g") + 1);
-        break;
-    case 2:
-        strncat((char *)vap_name, "6g", strlen("6g") + 1);
-        break;
-    default:
-        wifi_hal_error_print("%s:%d: Invalid rdk_radio_index:%d for vap_name:%s\n", __func__,
-            __LINE__, rdk_radio_index, vap_name);
-    }
-}
-
-int configure_vap_name_basedon_colocated_mode(char *ifname, int colocated_mode)
-{
-    unsigned int index = 0, i = 0;
-    wifi_interface_info_t *interface = NULL;
-    int vap_count = 0;
-    int index_map_size = get_sizeof_interfaces_index_map();
-    for (index = 0; index < index_map_size; index++) {
-        if (strncmp(interface_index_map[index].interface_name, ifname, strlen(ifname)) == 0) {
-            switch (colocated_mode) {
-            case 0:
-                strcpy((char *)interface_index_map[index].vap_name, "mesh_sta_");
-                concat_band_to_vap_name((char *)interface_index_map[index].vap_name,
-                    interface_index_map[index].rdk_radio_index);
-                break;
-            case 1:
-                for (i = 0; i < index_map_size; i++) {
-                    if (interface_index_map[i].rdk_radio_index ==
-                        interface_index_map[index].rdk_radio_index) {
-                        vap_count++;
-                    }
-                }
-                /* If only one VAP in collocated mode, configure it as mesh_back_haul */
-                if (vap_count == 1) {
-                    strcpy((char *)interface_index_map[index].vap_name, "mesh_backhaul_");
-                    concat_band_to_vap_name((char *)interface_index_map[index].vap_name,
-                        interface_index_map[index].rdk_radio_index);
-                }
-                /* Check the interface should be either fronthaul or backhaul */
-                if (is_wifi_hal_vap_private(interface_index_map[index].index) == false &&
-                    is_wifi_hal_vap_mesh_backhaul(interface_index_map[index].index) == false) {
-                    /* Error case */
-                    wifi_hal_error_print(
-                        "%s:%d: Invalid vap_name:%s for ifname:%s for colocated_mode:%d\n",
-                        __func__, __LINE__, interface_index_map[index].vap_name, ifname,
-                        colocated_mode);
-                    return -1;
-                }
-                break;
-            default:
-                /* Error case */
-                wifi_hal_error_print("%s:%d: Invalid colocated_mode:%d for ifname:%s\n", __func__,
-                    __LINE__, colocated_mode, ifname);
-                return -1;
-            }
-            wifi_hal_dbg_print("%s:%d: vap_name:%s configured for ifname:%s vap_index:%d\n",
-                __func__, __LINE__, interface_index_map[index].vap_name, ifname,
-                interface_index_map[index].index);
-            if (colocated_mode == 0) {
-                interface = get_interface_by_vap_index(interface_index_map[index].index);
-                if (interface != NULL && interface->vap_info.vap_mode == wifi_vap_mode_ap) {
-                    memset(&interface->u, 0, sizeof(interface->u));
-                }
-            }
-            return 0;
-        }
-    }
-    wifi_hal_error_print("%s:%d: Interface:%s not present in interface_index_map\n", __func__,
-        __LINE__, ifname);
-    return -1;
-}
-
 char *wifi_hal_get_mld_name_by_interface_name(char *ifname)
 {
     for (unsigned int i = 0; i < get_sizeof_interfaces_index_map(); i++) {
@@ -6364,6 +6358,69 @@ uint16_t freq_to_primary(uint16_t freq, wifi_channelBandwidth_t chwid)
     }
 
     return freq;
+}
+
+int get_band_index(enum nl80211_band band)
+{
+    switch (band) {
+    case NL80211_BAND_2GHZ:
+        return 0;
+    case NL80211_BAND_5GHZ:
+        return 1;
+    case NL80211_BAND_6GHZ:
+#ifdef LINUX_VM_PORT
+        return -1;
+#else
+        return 2;
+#endif
+    default:
+        return -1;
+    }
+}
+
+void print_channel_list(wifi_radio_info_t *radio)
+{
+    wifi_radio_capabilities_t *cap = NULL;
+    wifi_channels_list_t *channels = NULL;
+    wifi_freq_bands_t band = { 0 };
+
+    char channel_str[512] = { 0 };
+    char *end_ptr = channel_str;
+    const size_t channel_str_size = sizeof(channel_str);
+
+    if (radio == NULL) {
+        return;
+    }
+    cap = &radio->capab;
+
+    for (int i = 0; i < MAX_NUM_FREQ_BAND; i++) {
+        memset(channel_str, 0, channel_str_size);
+        end_ptr = channel_str;
+
+        if (cap->band[i] == 0) {
+            continue;
+        }
+
+        band = cap->band[i];
+        channels = &cap->channel_list[i];
+
+        int chan_num = 0;
+        int written = 0;
+        int remaining_size = channel_str_size;
+        while (
+            (chan_num < channels->num_channels) && (end_ptr < channel_str + channel_str_size - 1)) {
+            remaining_size = channel_str_size - (end_ptr - channel_str);
+            written = snprintf(end_ptr, remaining_size, "%u ", channels->channels_list[chan_num]);
+            if (written < 0 || written >= remaining_size) {
+                break;
+            }
+            end_ptr += written;
+            chan_num++;
+        }
+        wifi_hal_dbg_print("%s:%d: Freq Band: %s for radio: %d num channels: %d channels:\n%s\n",
+            __func__, __LINE__, wifi_freq_bands_to_string(band), radio->index,
+            channels->num_channels, channel_str);
+    }
 }
 
 int reload_interface(wifi_interface_info_t *interface)
