@@ -1063,6 +1063,27 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
     }
 
 try_hostap_config_update:
+#ifdef CONFIG_GENERIC_MLO
+    /* hostapd rejects a config with 802.11be disabled while BSSes are still MLD APs;
+       detach the MLD links before BE is removed from the radio */
+    if (radio->configured && (radio->oper_param.variant & WIFI_80211_VARIANT_BE) &&
+        !(operationParam->variant & WIFI_80211_VARIANT_BE)) {
+        interface = hash_map_get_first(radio->interface_map);
+        while (interface != NULL) {
+            if (interface->vap_info.vap_mode == wifi_vap_mode_ap &&
+                wifi_hal_is_mld_enabled(interface)) {
+                wifi_hal_info_print("%s:%d: radio:%d BE removed, tear down MLO on interface:%s\n",
+                    __func__, __LINE__, index, wifi_hal_get_interface_name(interface));
+                if (interface->bss_started && teardown_mlo_vap(interface) != 0) {
+                    wifi_hal_error_print("%s:%d: Failed to tear down MLO on interface:%s\n",
+                        __func__, __LINE__, wifi_hal_get_interface_name(interface));
+                }
+                wifi_hal_set_mld_enabled(interface, false);
+            }
+            interface = hash_map_get_next(radio->interface_map, interface);
+        }
+    }
+#endif /* CONFIG_GENERIC_MLO */
     if (radio->configured && is_channel_changed) {
         radio->configuration_in_progress = true;
     }
