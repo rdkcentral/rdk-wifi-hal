@@ -1195,12 +1195,23 @@ INT wifi_hal_sm_deinit(INT vap_index)
         return RETURN_ERR;
     }
 
+    /* Share the disconnect/eloop lock so state cannot be freed while in use. */
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+#if defined(CONFIG_WIFI_EMULATOR) || defined(BANANA_PI_PORT)
+    wpa_supplicant_cancel_auth_timeout(&interface->wpa_s);
+#endif
     if (interface->u.sta.wpa_sm != NULL) {
         eapol_sm_deinit(interface->u.sta.wpa_sm->eapol);
         interface->u.sta.wpa_sm->eapol = NULL;
         wpa_sm_deinit(interface->u.sta.wpa_sm);
         interface->u.sta.wpa_sm = NULL;
     }
+#if defined(CONFIG_WIFI_EMULATOR) || defined(BANANA_PI_PORT)
+    /* These aliases refer to the WPA/EAPOL objects destroyed above. */
+    interface->wpa_s.wpa = NULL;
+    interface->wpa_s.eapol = NULL;
+#endif
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
     return RETURN_OK;
 }
 
@@ -1370,6 +1381,16 @@ struct wpa_ssid *get_wifi_wpa_current_ssid(wifi_interface_info_t *interface)
 int deinit_wpa_supplicant(wifi_interface_info_t *interface)
 {
     wifi_hal_info_print("%s:%d: deinit wpa supplicant params\n", __func__, __LINE__);
+
+    /* Cancel any pending eloop timeouts registered by the supplicant
+     * (SME auth/assoc timers, scan timers, auth timeout).  These fire
+     * in nl_recv_func via eloop_timeout_run() and will dereference
+     * wpa_s fields (e.g. drv_priv) that we are about to zero.
+     */
+    sme_deinit(&interface->wpa_s);
+    wpa_supplicant_cancel_scan(&interface->wpa_s);
+    wpa_supplicant_cancel_auth_timeout(&interface->wpa_s);
+
     if (interface->wpa_s.p2pdev != NULL) {
         free(interface->wpa_s.p2pdev);
         interface->wpa_s.p2pdev = NULL;
@@ -1385,6 +1406,7 @@ int deinit_wpa_supplicant(wifi_interface_info_t *interface)
         interface->wpa_s.current_bss = NULL;
     }
 
+    interface->wpa_s.wpa = NULL;
     memset(&interface->wpa_s, 0, sizeof(struct wpa_supplicant));
     return RETURN_OK;
 }
@@ -1964,10 +1986,15 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
 #if defined(CONFIG_WIFI_EMULATOR) || defined(BANANA_PI_PORT)
         //Init wpa-supplicant params.
         if (vap->vap_mode == wifi_vap_mode_sta) {
+            /* Timeout callbacks run under hapd_lock in nl_recv_func. Hold it across
+             * cancellation, teardown and reinitialization so none can use wpa_s mid-reset.
+             */
+            pthread_mutex_lock(&g_wifi_hal.hapd_lock);
             deinit_wpa_supplicant(interface);
             if (init_wpa_supplicant(interface) != RETURN_OK) {
                 wifi_hal_info_print("%s:%d: Error initializing supplicant params\n", __func__, __LINE__);
             }
+            pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
         }
 #endif
     }
