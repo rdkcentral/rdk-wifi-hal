@@ -15136,6 +15136,10 @@ int wifi_drv_send_mlme(void *priv, const u8 *data,
     callbacks = get_hal_device_callbacks();
 
     interface = (wifi_interface_info_t *)priv;
+    if (interface == NULL) {
+        wifi_hal_dbg_print("%s:%d: NULL priv pointer\n", __func__, __LINE__);
+        return -1;
+    }
     vap = &interface->vap_info;
     radio = get_radio_by_rdk_index(vap->radio_index);
     radio_param = &radio->oper_param;
@@ -20706,7 +20710,7 @@ int wifi_drv_get_ssid(void *priv, u8 *ssid)
 {
     wifi_hal_dbg_print("%s:%d: Enter\n", __func__, __LINE__);
 #if defined(CONFIG_WIFI_EMULATOR) || defined(BANANA_PI_PORT)
-    if (ssid == NULL) {
+    if (priv == NULL || ssid == NULL) {
         wifi_hal_dbg_print("%s:%d: NULL Pointer\n", __func__, __LINE__);
         return 0;
     }
@@ -20740,6 +20744,11 @@ int wifi_supplicant_drv_associate(void *priv, struct wpa_driver_associate_params
 
     int ver = 0;
     u32 cipher;
+
+    if (interface == NULL) {
+        wifi_hal_dbg_print("%s:%d: NULL priv pointer\n", __func__, __LINE__);
+        return -1;
+    }
 
     if ((msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, NL80211_CMD_ASSOCIATE)) == NULL) {
         return -1;

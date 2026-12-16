@@ -1370,6 +1370,16 @@ struct wpa_ssid *get_wifi_wpa_current_ssid(wifi_interface_info_t *interface)
 int deinit_wpa_supplicant(wifi_interface_info_t *interface)
 {
     wifi_hal_info_print("%s:%d: deinit wpa supplicant params\n", __func__, __LINE__);
+
+    /* Cancel any pending eloop timeouts registered by the supplicant
+     * (SME auth/assoc timers, scan timers, auth timeout).  These fire
+     * in nl_recv_func via eloop_timeout_run() and will dereference
+     * wpa_s fields (e.g. drv_priv) that we are about to zero.
+     */
+    sme_deinit(&interface->wpa_s);
+    wpa_supplicant_cancel_scan(&interface->wpa_s);
+    wpa_supplicant_cancel_auth_timeout(&interface->wpa_s);
+
     if (interface->wpa_s.p2pdev != NULL) {
         free(interface->wpa_s.p2pdev);
         interface->wpa_s.p2pdev = NULL;
@@ -1385,6 +1395,7 @@ int deinit_wpa_supplicant(wifi_interface_info_t *interface)
         interface->wpa_s.current_bss = NULL;
     }
 
+    interface->wpa_s.wpa = NULL;
     memset(&interface->wpa_s, 0, sizeof(struct wpa_supplicant));
     return RETURN_OK;
 }
