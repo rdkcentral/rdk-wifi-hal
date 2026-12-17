@@ -1337,6 +1337,13 @@ int deinit_wpa_supplicant(wifi_interface_info_t *interface)
         interface->wpa_s.current_bss = NULL;
     }
 
+#ifdef HOSTAPD_211_V6
+    if (interface->wpa_s.multi_hw_info != NULL) {
+        os_free(interface->wpa_s.multi_hw_info);
+        interface->wpa_s.multi_hw_info = NULL;
+    }
+#endif
+
     memset(&interface->wpa_s, 0, sizeof(struct wpa_supplicant));
     return RETURN_OK;
 }
@@ -1381,6 +1388,18 @@ int init_wpa_supplicant(wifi_interface_info_t *interface)
     interface->wpa_s.driver = &g_wpa_supplicant_driver_nl80211_ops;
 #else
     interface->wpa_s.driver = &g_wpa_driver_nl80211_ops;
+#endif
+#ifdef HOSTAPD_211_V6
+    if (interface->wpa_s.multi_hw_info == NULL) {
+        interface->wpa_s.multi_hw_info = wifi_drv_get_multi_hw_info(interface,
+            &interface->wpa_s.num_multi_hws);
+        if (interface->wpa_s.multi_hw_info == NULL) {
+            interface->wpa_s.num_multi_hws = 0;
+        }
+        for (unsigned int i = 0; i < interface->wpa_s.num_multi_hws; i++) {
+            interface->wpa_s.vif_radio_mask |= BIT(interface->wpa_s.multi_hw_info[i].hw_idx);
+        }
+    }
 #endif
     dl_list_init(&interface->wpa_s.bss);
     dl_list_init(&interface->wpa_s.bss_tmp_disallowed);

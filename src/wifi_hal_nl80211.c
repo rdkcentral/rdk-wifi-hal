@@ -24602,7 +24602,7 @@ int wifi_drv_get_sta_auth_type(void *priv, const u8 *addr, int auth_key,int fram
      return RETURN_OK;
 }
 
-#if HOSTAPD_VERSION >= 212
+#if HOSTAPD_VERSION >= 212 || defined(HOSTAPD_211_V6)
 
 /* -----------------------------------------------------------------------
  * wifi_drv_get_multi_hw_info - Query per-radio hardware info from the kernel.
@@ -24699,7 +24699,7 @@ out:
     return NL_STOP;
 }
 
-static struct hostapd_multi_hw_info *
+struct hostapd_multi_hw_info *
 wifi_drv_get_multi_hw_info(void *priv, unsigned int *num_multi_hws)
 {
     wifi_interface_info_t *interface = (wifi_interface_info_t *)priv;
