@@ -706,6 +706,189 @@ void wifi_hal_deauth(int vap_index, int status, uint8_t *mac)
     return;
 }
 
+/*
+ * Return the highest MCS index supported by the active PHY variant.
+ * MCS -1 is the automatic mode and is handled separately by the caller.
+ */
+static int wifi_hal_get_max_mcs(wifi_ieee80211Variant_t variant)
+{
+    if (variant & WIFI_80211_VARIANT_BE)
+        return 13;
+    if (variant & WIFI_80211_VARIANT_AX)
+        return 11;
+    if (variant & WIFI_80211_VARIANT_AC)
+        return 9;
+
+    return 15; /* HT */
+}
+
+INT wifi_getRadioMCS(INT radioIndex, INT *output_INT)
+{
+    wifi_radio_info_t *radio;
+
+    NULL_PTR_ASSERT(output_INT);
+
+    radio = get_radio_by_rdk_index(radioIndex);
+    if (radio == NULL) {
+        wifi_hal_error_print("%s:%d: radio not found for index %d\n",
+            __func__, __LINE__, radioIndex);
+        return RETURN_ERR;
+    }
+
+    *output_INT = radio->oper_param.mcs;
+    return RETURN_OK;
+}
+
+/*
+ * Set the radio MCS through the nl80211 TX bitrate mask.
+ *
+ * The driver interprets a single bit in the applicable HT/VHT/HE/EHT
+ * bitmap as a fixed MCS. MCS -1 is automatic mode: submit an empty
+ * NL80211_ATTR_TX_RATES nest so the driver removes any previously
+ * installed fixed-rate/MCS bit.
+ */
+INT wifi_setRadioMCS(INT radio_index, INT mcs)
+{
+    struct nl_msg *msg = NULL;
+    struct nlattr *nl_rates = NULL, *nl_band = NULL;
+    wifi_radio_info_t *radio;
+    wifi_interface_info_t *interface;
+    int nl_band_id;
+    int link_id;
+    int ret;
+    unsigned int nss;
+
+    if (mcs < -1 || mcs > 15) {
+        wifi_hal_error_print("%s:%d: invalid MCS %d for radio %d\n",
+            __func__, __LINE__, mcs, radio_index);
+        return RETURN_ERR;
+    }
+
+    radio = get_radio_by_rdk_index(radio_index);
+    if (radio == NULL) {
+        wifi_hal_error_print("%s:%d: radio not found for index %d\n",
+            __func__, __LINE__, radio_index);
+        return RETURN_ERR;
+    }
+
+    if (mcs != -1 &&
+        (mcs < 0 || mcs > wifi_hal_get_max_mcs(radio->oper_param.variant))) {
+        wifi_hal_error_print("%s:%d: unsupported MCS %d for variant 0x%x\n",
+            __func__, __LINE__, mcs, radio->oper_param.variant);
+        return RETURN_ERR;
+    }
+
+    interface = get_primary_interface(radio);
+    if (interface == NULL) {
+        wifi_hal_error_print("%s:%d: no primary interface for radio %d\n",
+            __func__, __LINE__, radio_index);
+        return RETURN_ERR;
+    }
+
+    link_id = wifi_hal_get_mld_link_id(interface);
+
+    msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0,
+        NL80211_CMD_SET_TX_BITRATE_MASK);
+    if (msg == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to create message\n", __func__, __LINE__);
+        return RETURN_ERR;
+    }
+
+    if (link_id != NL80211_DRV_LINK_ID_NA &&
+        nla_put_u8(msg, NL80211_ATTR_MLO_LINK_ID, (uint8_t)link_id) < 0) {
+        wifi_hal_error_print("%s:%d: Failed to put MLO link ID\n", __func__, __LINE__);
+        nlmsg_free(msg);
+        return RETURN_ERR;
+    }
+
+    if (mcs == -1) {
+        nl_rates = nla_nest_start(msg, NL80211_ATTR_TX_RATES);
+        if (nl_rates == NULL) {
+            nlmsg_free(msg);
+            return RETURN_ERR;
+        }
+        nla_nest_end(msg, nl_rates);
+    } else {
+        switch (radio->oper_param.band) {
+        case WIFI_FREQUENCY_2_4_BAND:
+            nl_band_id = NL80211_BAND_2GHZ;
+            break;
+        case WIFI_FREQUENCY_5_BAND:
+        case WIFI_FREQUENCY_5L_BAND:
+        case WIFI_FREQUENCY_5H_BAND:
+            nl_band_id = NL80211_BAND_5GHZ;
+            break;
+        case WIFI_FREQUENCY_6_BAND:
+        case WIFI_FREQUENCY_60_BAND:
+            nl_band_id = NL80211_BAND_6GHZ;
+            break;
+        default:
+            wifi_hal_error_print("%s:%d: unknown band %d for radio %d\n",
+                __func__, __LINE__, radio->oper_param.band, radio_index);
+            nlmsg_free(msg);
+            return RETURN_ERR;
+        }
+
+        nl_rates = nla_nest_start(msg, NL80211_ATTR_TX_RATES);
+        if (nl_rates == NULL) {
+            nlmsg_free(msg);
+            return RETURN_ERR;
+        }
+
+        nl_band = nla_nest_start(msg, nl_band_id);
+        if (nl_band == NULL) {
+            nlmsg_free(msg);
+            return RETURN_ERR;
+        }
+
+        if (radio->oper_param.variant & WIFI_80211_VARIANT_BE) {
+            struct nl80211_txrate_eht eht_rate = { { 0 } };
+            for (nss = 0; nss < sizeof(eht_rate.mcs) / sizeof(eht_rate.mcs[0]); nss++) {
+                eht_rate.mcs[nss] = BIT(mcs);
+            }
+            ret = nla_put(msg, NL80211_TXRATE_EHT, sizeof(eht_rate), &eht_rate);
+        } else if (radio->oper_param.variant & WIFI_80211_VARIANT_AX) {
+            struct nl80211_txrate_he he_rate = { { 0 } };
+            for (nss = 0; nss < sizeof(he_rate.mcs) / sizeof(he_rate.mcs[0]); nss++) {
+                he_rate.mcs[nss] = BIT(mcs);
+            }
+            ret = nla_put(msg, NL80211_TXRATE_HE, sizeof(he_rate), &he_rate);
+        } else if (radio->oper_param.variant & WIFI_80211_VARIANT_AC) {
+            struct nl80211_txrate_vht vht_rate = { { 0 } };
+            for (nss = 0; nss < sizeof(vht_rate.mcs) / sizeof(vht_rate.mcs[0]); nss++) {
+                vht_rate.mcs[nss] = BIT(mcs);
+            }
+            ret = nla_put(msg, NL80211_TXRATE_VHT, sizeof(vht_rate), &vht_rate);
+        } else {
+            uint8_t ht_rate[2] = { 0 };
+            ht_rate[mcs / 8] = (uint8_t)BIT(mcs % 8);
+            ret = nla_put(msg, NL80211_TXRATE_HT, sizeof(ht_rate), ht_rate);
+        }
+
+        if (ret < 0) {
+            nlmsg_free(msg);
+            return RETURN_ERR;
+        }
+        nla_nest_end(msg, nl_band);
+        nla_nest_end(msg, nl_rates);
+    }
+
+    wifi_hal_error_print("%s:%d: [MCS] Sending NL80211_CMD_SET_TX_BITRATE_MASK MCS=%d radio=%d if=%s link_id=%d\n",
+        __func__, __LINE__, mcs, radio_index, wifi_hal_get_interface_name(interface), link_id);
+
+    ret = nl80211_send_and_recv(msg, NULL, &g_wifi_hal, NULL, NULL);
+    if (ret != 0) {
+        wifi_hal_error_print("%s:%d: [MCS] NL80211_CMD_SET_TX_BITRATE_MASK failed MCS=%d radio=%d if=%s link_id=%d ret=%d\n",
+            __func__, __LINE__, mcs, radio_index, wifi_hal_get_interface_name(interface), link_id, ret);
+        return RETURN_ERR;
+    }
+
+    wifi_hal_error_print("%s:%d: [MCS] NL80211_CMD_SET_TX_BITRATE_MASK success MCS=%s(%d) radio=%d if=%s link_id=%d\n",
+        __func__, __LINE__, (mcs == -1) ? "Auto" : "fixed", mcs, radio_index,
+        wifi_hal_get_interface_name(interface), link_id);
+    return RETURN_OK;
+}
+
 INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
 {
     wifi_radio_info_t *radio;
@@ -720,6 +903,7 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
     bool transmit_power_updated = false;
 #endif
     int ret;
+    bool mcs_changed = false;
 
 #ifdef CMXB7_PORT
     int dfs_start_chan = 52, dfs_end_chan = 144;
@@ -727,6 +911,12 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
 
     RADIO_INDEX_ASSERT(index);
     NULL_PTR_ASSERT(operationParam);
+
+    if (operationParam->mcs < -1 || operationParam->mcs > 15) {
+        wifi_hal_error_print("%s:%d: Invalid MCS %d for radio index:%d\n",
+            __func__, __LINE__, operationParam->mcs, index);
+        return WIFI_HAL_INVALID_ARGUMENTS;
+    }
 
 #if defined(CONFIG_WIFI_EMULATOR) || defined(CONFIG_WIFI_EMULATOR_EXT_AGENT)
     radio = get_radio_by_rdk_index(index);
@@ -799,6 +989,14 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
         return RETURN_ERR;
     }
     memcpy((unsigned char *)old_operationParam, (unsigned char *)&radio->oper_param, sizeof(wifi_radio_operationParam_t));
+
+    /* Track MCS change -- re-applied at Exit: AFTER the radio restarts so the
+     * driver TX bitrate mask is not cleared by STOP_AP/START_AP. */
+    mcs_changed = (old_operationParam->mcs != operationParam->mcs);
+    if (mcs_changed) {
+        wifi_hal_error_print("%s:%d: [MCS] HAL received MCS change for radio %d: old=%d new=%d\n",
+            __func__, __LINE__, index, old_operationParam->mcs, operationParam->mcs);
+    }
 
 #if !defined(BANANA_PI_PORT) && !defined(CONFIG_GENERIC_MLO) && !defined(QCOM_ATH12K_PORT)
     nl80211_interface_enable(wifi_hal_get_interface_name(primary_interface),
@@ -1111,6 +1309,24 @@ Exit:
     if ((set_radio_params_fn = get_platform_set_radio_fn()) != NULL) {
         wifi_hal_info_print("%s:%d: set radio params to nvram for radio : %d\n", __func__, __LINE__, index);
         set_radio_params_fn(index, operationParam);
+    }
+
+    /* Apply MCS AFTER the radio restart sequence (nl80211_update_wiphy ->
+     * STOP_AP + START_AP) because the driver clears the TX bitrate mask
+     * during STOP_AP.  Applying it here ensures the mask is active once
+     * the AP is running again. */
+    if (mcs_changed) {
+        wifi_hal_error_print("%s:%d: [MCS] Setting MCS=%d in driver for radio %d\n",
+            __func__, __LINE__, operationParam->mcs, index);
+        ret = wifi_setRadioMCS(index, operationParam->mcs);
+        if (ret == RETURN_OK) {
+            radio->oper_param.mcs = operationParam->mcs;
+            wifi_hal_error_print("%s:%d: [MCS] MCS=%d set successfully in driver for radio %d\n",
+                __func__, __LINE__, operationParam->mcs, index);
+        } else {
+            wifi_hal_error_print("%s:%d: [MCS] Failed to set MCS=%d in driver for radio %d\n",
+                __func__, __LINE__, operationParam->mcs, index);
+        }
     }
 
     if (!radio->configured) {
