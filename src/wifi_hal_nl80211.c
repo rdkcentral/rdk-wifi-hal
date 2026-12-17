@@ -110,6 +110,7 @@ static int scan_info_handler(struct nl_msg *msg, void *arg);
 void recv_data_frame(wifi_interface_info_t *interface);
 int wifi_drv_link_add(void *priv, u8 link_id, const u8 *addr, void *bss_ctx);
 
+static void wifi_hal_repurposed_keep_bridge(wifi_interface_info_t *interface);
 static bool is_eapol_m3(uint8_t *data, size_t data_len);
 static bool is_eapol_m4(uint8_t *data, size_t data_len);
 static int  get_eapol_reply_counter(uint8_t *data, size_t data_len);
@@ -134,7 +135,7 @@ int nl80211_send_and_recv(struct nl_msg *msg,
              int (*valid_finish_handler)(struct nl_msg *, void *),
              void *valid_finish_data);
 
-#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || defined(TARGET_GEMINI7_2)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)
 struct phy_info_arg {
     u16 *num_modes;
     struct hostapd_hw_modes *modes;
@@ -1626,7 +1627,7 @@ int process_frame_mgmt(wifi_interface_info_t *interface, struct ieee80211_mgmt *
 #else
 #if defined(RDK_ONEWIFI) && (defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || \
     defined(XB10_PORT) || defined(SCXER10_PORT) || defined (TCHCBRV2_PORT) || defined(VNTXER5_PORT) || \
-    defined (TARGET_GEMINI7_2) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD) || defined(XER2_PORT))
+    defined (_MERCURY_PRODUCT_REQ_) || defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD) || defined(XER2_PORT))
         callbacks->mgmt_frame_rx_callback(vap->vap_index, sta, (unsigned char *)mgmt, len, mgmt_type, dir, sig_dbm, phy_rate, recv_freq);
 #else
         callbacks->mgmt_frame_rx_callback(vap->vap_index, sta, (unsigned char *)mgmt, len, mgmt_type, dir, recv_freq);
@@ -1839,7 +1840,7 @@ int process_mgmt_frame(struct nl_msg *msg, void *arg)
     }
 
 #if defined(TCXB7_PORT) || defined(CMXB7_PORT) || defined(TCXB8_PORT) || defined(TCHCBRV2_PORT) || \
-    defined(XB10_PORT) || defined(SCXER10_PORT) || defined(VNTXER5_PORT) || defined(TARGET_GEMINI7_2) || \
+    defined(XB10_PORT) || defined(SCXER10_PORT) || defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_) || \
     defined(SCXF10_PORT) || defined(RDKB_ONE_WIFI_PROD) || defined(XER2_PORT)
     if (tb[NL80211_ATTR_RX_PHY_RATE_INFO]) {
 	unsigned short fc, stype;
@@ -1981,6 +1982,13 @@ static void push_eapol_to_char_dev(char *buff, int buflen, struct ieee8023_hdr *
         unsigned char *eapol_tmp_buff = NULL;
 
         eapol_tmp_buff = buff + 14;
+        size_t copiedbytes = (size_t)(t_buff - c_buff);
+        if (copiedbytes > sizeof(c_buff) || len > sizeof(c_buff) - copiedbytes) {
+            wifi_hal_error_print("%s:%d: buffer overflow detected\n", __func__, __LINE__);
+            close(fd_c);
+            fd_c = -1;
+            return;
+        }
 
         memcpy(t_buff, eapol_tmp_buff, len);
 
@@ -2631,6 +2639,10 @@ void recv_link_status()
                 status = true;
             } else {
                 status = false;
+            }
+
+            if (nlmsgHdr->nlmsg_type == RTM_NEWLINK) {
+                wifi_hal_repurposed_keep_bridge(interface);
             }
 
             switch (nlmsgHdr->nlmsg_type) {
@@ -3457,6 +3469,23 @@ int nl80211_set_mac(wifi_interface_info_t *interface)
     return 0;
 }
 
+static bool wifi_hal_repurposed_role_interface(const char *if_name)
+{
+    wifi_interface_info_t *interface;
+    unsigned int i;
+
+    for (i = 0; i < g_wifi_hal.num_radios; i++) {
+        interface = hash_map_get_first(g_wifi_hal.radio_info[i].interface_map);
+        while (interface != NULL) {
+            if (strcmp(interface->name, if_name) == 0) {
+                return interface->repurposed_role_involved;
+            }
+            interface = hash_map_get_next(g_wifi_hal.radio_info[i].interface_map, interface);
+        }
+    }
+    return false;
+}
+
 int nl80211_remove_from_bridge(const char *if_name)
 {
     struct nl_sock *sk;
@@ -3499,7 +3528,8 @@ int nl80211_remove_from_bridge(const char *if_name)
         return -1;
     }
 
-    if (rtnl_link_release(sk, device)) {
+    if ((rtnl_link_get_master(device) != 0 || !wifi_hal_repurposed_role_interface(if_name)) &&
+        rtnl_link_release(sk, device)) {
         wifi_hal_error_print("%s:%d:Unable to release interface:%s \n", __func__, __LINE__, if_name);
         nl_cache_free(link_cache);
         nl_socket_free(sk);
@@ -3523,7 +3553,7 @@ int nl80211_create_bridge(const char *if_name, const char *br_name)
     bool is_hotspot_interface = false, is_lnf_psk_interface = false;
     bool is_mdu_enabled = false;
     wifi_vap_info_t *vap_cfg = NULL;
-#if defined(VNTXER5_PORT) || defined(TARGET_GEMINI7_2)
+#if defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)
     int ap_index;
 #endif
 #if defined (RDKB_ONE_WIFI_PROD)
@@ -3535,8 +3565,11 @@ int nl80211_create_bridge(const char *if_name, const char *br_name)
     if (vap_cfg) {
         is_lnf_psk_interface = is_wifi_hal_vap_lnf_psk(vap_cfg->vap_index);
         is_mdu_enabled = vap_cfg->u.bss_info.mdu_enabled;
+        if (wifi_hal_is_repurposed_private_2g(vap_cfg)) {
+            is_hotspot_interface = false;
+        }
     }
-#if defined(VNTXER5_PORT) || defined(TARGET_GEMINI7_2)
+#if defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)
     if (strncmp(if_name, "mld", 3) == 0) {
         sscanf(if_name + 3, "%d", &ap_index);
         wifi_hal_info_print("%s:%d: ap_index is %d for interface:%s\n", __func__, __LINE__, ap_index, if_name);
@@ -3566,9 +3599,12 @@ int nl80211_create_bridge(const char *if_name, const char *br_name)
             } else {
                 if (ovs_add_br(br_name) == 0) {
                     if (ovs_br_add_if(br_name, if_name) != 0) {
-                        wifi_hal_error_print("%s:%d adding interface:%s to bridge:%s failed\n",  __func__, __LINE__, if_name, br_name);
+                        wifi_hal_error_print("%s:%d adding interface:%s to bridge:%s failed\n",
+                            __func__, __LINE__, if_name, br_name);
                         return -1;
                     }
+                } else if (wifi_hal_is_repurposed_private_2g(vap_cfg)) {
+                    return -1;
                 }
             }
         }
@@ -3665,6 +3701,48 @@ int nl80211_create_bridge(const char *if_name, const char *br_name)
     nl_socket_free(sk);
 
     return 0;
+}
+
+static void wifi_hal_repurposed_keep_bridge(wifi_interface_info_t *interface)
+{
+    const wifi_vap_info_t *vap = &interface->vap_info;
+    char path[64], link[128], ovs_brname[IFNAMSIZ] = { 0 };
+    const char *master = "";
+    ssize_t len;
+
+    if (!wifi_hal_is_repurposed_private_2g(vap) || !vap->u.bss_info.enabled ||
+        !interface->bss_started || interface->in_reconf || vap->bridge_name[0] == '\0') {
+        return;
+    }
+
+    snprintf(path, sizeof(path), "/sys/class/net/%s/master", interface->name);
+    len = readlink(path, link, sizeof(link) - 1);
+    if (len > 0) {
+        link[len] = '\0';
+        master = strrchr(link, '/');
+        master = (master != NULL) ? master + 1 : link;
+    }
+    if (strcmp(master, vap->bridge_name) == 0) {
+        return;
+    }
+    if (strcmp(master, "ovs-system") == 0 && ovs_if_get_br(ovs_brname, interface->name) == 0 &&
+        strcmp(ovs_brname, vap->bridge_name) == 0) {
+        return;
+    }
+
+    wifi_hal_info_print("%s:%d: interface:%s is not in bridge:%s (master:'%s' ovs bridge:'%s'), "
+        "attaching it again\n", __func__, __LINE__, interface->name, vap->bridge_name, master,
+        ovs_brname);
+    if (master[0] != '\0' && strcmp(master, "ovs-system") != 0 &&
+        nl80211_remove_from_bridge(interface->name) != RETURN_OK) {
+        wifi_hal_error_print("%s:%d: interface:%s failed to leave bridge:%s\n", __func__, __LINE__,
+            interface->name, master);
+        return;
+    }
+    if (nl80211_create_bridge(interface->name, vap->bridge_name) != 0) {
+        wifi_hal_error_print("%s:%d: interface:%s failed to join bridge:%s\n", __func__, __LINE__,
+            interface->name, vap->bridge_name);
+    }
 }
 
 void nl80211_steering_event(UINT steeringgroupIndex, wifi_steering_event_t *event)
@@ -4112,7 +4190,7 @@ skip:   found = 0;
     return mode;
 }
 
-#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || defined(TARGET_GEMINI7_2)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)
 #if HOSTAPD_VERSION >= 210 //2.10
 static void phy_info_iftype_copy(struct hostapd_hw_modes *mode,
                  enum ieee80211_op_mode opmode,
@@ -4950,7 +5028,7 @@ static int phy_info_iftype(struct hostapd_hw_modes *mode,
     return NL_OK;
 }
 #endif
-#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT || TARGET_GEMINI7_2
+#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT || _MERCURY_PRODUCT_REQ_
 
 static bool is_supported_nl_iftype(struct nlattr *tbIfType)
 {
@@ -5149,7 +5227,7 @@ static int regulatory_domain_set_info_handler(struct nl_msg *msg, void *arg)
     return 0;
 }
 
-#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || defined(TARGET_GEMINI7_2)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)
 #if HOSTAPD_VERSION >= 210
 static void wiphy_info_mbssid(struct wpa_driver_capa *cap, struct nlattr *attr)
 {
@@ -5174,14 +5252,14 @@ static void wiphy_info_mbssid(struct wpa_driver_capa *cap, struct nlattr *attr)
         __LINE__, cap->mbssid_max_interfaces, cap->ema_max_periodicity);
 }
 #endif // HOSTAPD_VERSION >= 210
-#endif /* defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || TARGET_GEMINI7_2 */
+#endif /* defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || _MERCURY_PRODUCT_REQ_ */
 
 static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
 {
     wifi_radio_info_t *radio;
-#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || defined(TARGET_GEMINI7_2)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)
     struct wpa_driver_capa *capa;
-#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT || TARGET_GEMINI7_2
+#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT || _MERCURY_PRODUCT_REQ_
     struct nlattr *tb[NL80211_ATTR_MAX + 1];
     struct genlmsghdr *gnlh;
     const u32 nl_split_wiphy = (*(u32 *)arg & NL80211_PROTOCOL_FEATURE_SPLIT_WIPHY_DUMP);
@@ -5271,7 +5349,7 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
         snprintf(radio->name, sizeof(radio->name), "%s", nla_get_string(tb[NL80211_ATTR_WIPHY_NAME]));
     }
 
-#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || defined(TARGET_GEMINI7_2)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)
     capa = &radio->driver_data.capa;
 
     if (tb[NL80211_ATTR_MAX_NUM_SCAN_SSIDS]) {
@@ -5559,7 +5637,7 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
     }
 #endif /* CONFIG_IEEE80211BE */
 #endif /* HOSTAPD_VERSION >= 211 */
-#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT || TARGET_GEMINI7_2
+#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT || _MERCURY_PRODUCT_REQ_
 
     if (tb[NL80211_ATTR_FEATURE_FLAGS]) {
         u32 flags = nla_get_u32(tb[NL80211_ATTR_FEATURE_FLAGS]);
@@ -5568,7 +5646,7 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
         }
     }
 
-#if !defined(CONFIG_HW_CAPABILITIES) && !defined(VNTXER5_PORT) && !defined(TARGET_GEMINI7_2)
+#if !defined(CONFIG_HW_CAPABILITIES) && !defined(VNTXER5_PORT) && !defined(_MERCURY_PRODUCT_REQ_)
     if (tb[NL80211_ATTR_SUPPORTED_COMMANDS]) {
         struct nlattr *nl_cmd;
         int i;
@@ -5580,7 +5658,7 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
             }
         }
     }
-#endif /* !CONFIG_HW_CAPABILITIES && !VNTXER5_PORT && !TARGET_GEMINI7_2 */
+#endif /* !CONFIG_HW_CAPABILITIES && !VNTXER5_PORT && !_MERCURY_PRODUCT_REQ_ */
 
     if (tb[NL80211_ATTR_WDEV]) {
         radio->dev_id = nla_get_u64(tb[NL80211_ATTR_WDEV]);
@@ -5932,7 +6010,7 @@ int interface_info_handler(struct nl_msg *msg, void *arg)
     return NL_SKIP;
 }
 
-#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || defined(TARGET_GEMINI7_2)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)
 #if HOSTAPD_VERSION >= 210
 static int phy_info_rates_get_hw_features(struct hostapd_hw_modes *mode, struct nlattr *tb)
 {
@@ -5978,7 +6056,7 @@ static int phy_info_rates_get_hw_features(struct hostapd_hw_modes *mode, struct 
     return NL_OK;
 }
 #endif // HOSTAPD_VERSION >= 210
-#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT || TARGET_GEMINI7_2
+#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT || _MERCURY_PRODUCT_REQ_
 
 static int phy_info_handler(struct nl_msg *msg, void *arg)
 {
@@ -6471,7 +6549,7 @@ int update_channel_flags()
     return 0;
 }
 
-#if defined(VNTXER5_PORT) || defined(TARGET_GEMINI7_2) || defined(TCXB7_PORT) ||                  \
+#if defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_) || defined(TCXB7_PORT) ||                  \
     defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || \
     defined(_PLATFORM_BANANAPI_R4_)
 // wiphy split dump support is not "selectable" -
@@ -6521,7 +6599,7 @@ static int fetch_nl80211_protocol_features(int nl_id, u32 *feat)
     (void)feat;
     return 0;
 }
-#endif // VNTXER5_PORT || TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT || TARGET_GEMINI7_2 || SCXF10_PORT
+#endif // VNTXER5_PORT || TCXB7_PORT || TCXB8_PORT || XB10_PORT || SCXER10_PORT || _MERCURY_PRODUCT_REQ_ || SCXF10_PORT
 
 #ifdef FEATURE_SINGLE_PHY
 static int copy_radio_struct(wifi_radio_info_t *src, wifi_radio_info_t *dst)
@@ -8449,7 +8527,7 @@ int nl80211_update_interface(wifi_interface_info_t *interface)
     if (vap->vap_mode == wifi_vap_mode_ap) {
         nla_put_u32(msg, NL80211_ATTR_IFTYPE, NL80211_IFTYPE_AP);
     } else {
-#ifndef TARGET_GEMINI7_2
+#ifndef _MERCURY_PRODUCT_REQ_
 #if defined(CONFIG_IEEE80211BE) && defined(CONFIG_DRIVER_BRCM)
         /* In case of BRCM MLO enabled platforms do not reconfigure STA interface to AP */
         nlmsg_free(msg);
@@ -8550,7 +8628,7 @@ int nl80211_create_interface(wifi_radio_info_t *radio, wifi_vap_info_t *vap, wif
         return -1;
     }
 
-#if defined(VNTXER5_PORT) || defined(TARGET_GEMINI7_2)
+#if defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)
 #ifdef CONFIG_MLO
     if (platform_create_interface_attributes(&msg, radio, vap) != RETURN_OK) {
         nlmsg_free(msg);
@@ -8569,7 +8647,9 @@ int nl80211_create_interface(wifi_radio_info_t *radio, wifi_vap_info_t *vap, wif
         wifi_hal_dbg_print("%s:%d:interface for vap index:%d already exists\n", __func__, __LINE__,
             vap->vap_index);
         memcpy(&intf->vap_info, vap, sizeof(wifi_vap_info_t));
-        nl80211_interface_enable(intf->name, true);
+        if (!wifi_hal_is_repurposed_private_2g(vap)) {
+            nl80211_interface_enable(intf->name, true);
+        }
     }
 
     *interface = intf;
@@ -12206,7 +12286,7 @@ int wifi_drv_update_connection_params(
     return 0;
 }
 
-#ifdef TARGET_GEMINI7_2
+#ifdef _MERCURY_PRODUCT_REQ_
 int wifi_drv_add_sta_node(void *priv, const u8 *addr, u16 auth_alg, bool is_ml)
 #else
 int wifi_drv_add_sta_node(void *priv, const u8 *addr, u16 auth_alg)
@@ -12216,7 +12296,7 @@ int wifi_drv_add_sta_node(void *priv, const u8 *addr, u16 auth_alg)
     return 0;
 }
 
-#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT) || defined(TARGET_GEMINI7_2)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)
 int wifi_drv_get_ext_capab(void *priv, enum wpa_driver_if_type type,
                  const u8 **ext_capa, const u8 **ext_capa_mask,
                  unsigned int *ext_capa_len)
@@ -12316,7 +12396,7 @@ static int wifi_drv_get_mld_capab(void *priv, enum wpa_driver_if_type type,
 }
 #endif /* CONFIG_IEEE80211BE */
 #endif /* HOSTAPD_VERSION >= 211 */
-#endif /* CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT || TARGET_GEMINI7_2 */
+#endif /* CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT || _MERCURY_PRODUCT_REQ_ */
 
 int wifi_drv_configure_data_frame_filters(void *priv, u32 filter_flags)
 {
@@ -13120,7 +13200,7 @@ int wifi_drv_send_mlme(void *priv, const u8 *data,
                 to_mac_str(mgmt->da, dst_mac_str), le_to_host16(mgmt->u.auth.auth_alg),
                 le_to_host16(mgmt->u.auth.auth_transaction),
                 le_to_host16(mgmt->u.auth.status_code));
-                ratelimit_rc_status_check(mgmt->sa, le_to_host16(mgmt->u.auth.status_code), fc);
+                ratelimit_rc_status_check(mgmt->da, le_to_host16(mgmt->u.auth.status_code), fc);
             break;
         case WLAN_FC_STYPE_ASSOC_RESP:
             wifi_hal_info_print("%s:%d: interface:%s send assoc resp frame from:%s to:%s cap:0x%x "
@@ -13129,7 +13209,7 @@ int wifi_drv_send_mlme(void *priv, const u8 *data,
                 to_mac_str(mgmt->da, dst_mac_str), le_to_host16(mgmt->u.assoc_resp.capab_info),
                 le_to_host16(mgmt->u.assoc_resp.aid) & 0x3fff,
                 le_to_host16(mgmt->u.assoc_resp.status_code));
-                ratelimit_rc_status_check(mgmt->sa, le_to_host16(mgmt->u.assoc_resp.status_code), fc);
+                ratelimit_rc_status_check(mgmt->da, le_to_host16(mgmt->u.assoc_resp.status_code), fc);
             break;
         case WLAN_FC_STYPE_REASSOC_RESP:
             wifi_hal_info_print("%s:%d: interface:%s send reassoc resp frame from:%s to:%s "
@@ -13138,7 +13218,7 @@ int wifi_drv_send_mlme(void *priv, const u8 *data,
                 to_mac_str(mgmt->da, dst_mac_str), le_to_host16(mgmt->u.assoc_resp.capab_info),
                 le_to_host16(mgmt->u.assoc_resp.aid) & 0x3fff,
                 le_to_host16(mgmt->u.assoc_resp.status_code));
-                ratelimit_rc_status_check(mgmt->sa, le_to_host16(mgmt->u.assoc_resp.status_code), fc);
+                ratelimit_rc_status_check(mgmt->da, le_to_host16(mgmt->u.assoc_resp.status_code), fc);
             break;
         case WLAN_FC_STYPE_DISASSOC:
             wifi_hal_info_print("%s:%d: interface:%s send disassoc frame from:%s to:%s sc:%d\n",
@@ -14181,6 +14261,12 @@ int wifi_drv_hapd_send_eapol(
         return 0;
     }
 
+    if (data_len > sizeof(buff) - sizeof(struct ieee8023_hdr)) {
+        wifi_hal_error_print("%s:%d: eapol payload too large for tx buffer, len=%u\n",
+            __func__, __LINE__, (unsigned int)data_len);
+        return -1;
+    }
+
     eth_hdr = (struct ieee8023_hdr *)buff;
     memcpy(eth_hdr->src, own_addr, sizeof(mac_address_t));
     memcpy(eth_hdr->dest, addr, sizeof(mac_address_t));
@@ -14223,6 +14309,14 @@ int wifi_drv_hapd_send_eapol(
 
             memcpy(t_buff, llc_info, sizeof(llc_info));
             t_buff += sizeof(llc_info);
+            size_t copiedbytes = (size_t)(t_buff - c_buff);
+            if (copiedbytes + data_len > sizeof(c_buff)) {
+                wifi_hal_info_print("%s:%d: emulator buffer overflow: copiedbytes=%u, data_len=%u, max=%u\n",
+                    __func__, __LINE__, (unsigned int)copiedbytes, (unsigned int)data_len, (unsigned int)sizeof(c_buff));
+                close(fd_c);
+                fd_c = -1;
+                return -1;
+            }
 
             memcpy(t_buff, data, len);
 
@@ -14640,7 +14734,7 @@ fail:
     return ret;
 }
 
-#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || defined(TARGET_GEMINI7_2)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)
 #if HOSTAPD_VERSION >= 210
 static int cw2ecw(unsigned int cw)
 {
@@ -15510,12 +15604,12 @@ static int nl80211_set_regulatory_flags(struct phy_info_arg *results)
 
     return nl80211_send_and_recv(msg, nl80211_get_reg, results, NULL, NULL);
 }
-#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT || TARGET_GEMINI7_2
+#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT || _MERCURY_PRODUCT_REQ_
 
 struct hostapd_hw_modes *
 wifi_drv_get_hw_feature_data(void *priv, u16 *num_modes, u16 *flags, u8 *dfs_domain)
 {
-#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || defined(TARGET_GEMINI7_2)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)
     struct nl_msg *msg; 
     struct phy_info_arg result = {
         .num_modes = num_modes,
@@ -15528,7 +15622,7 @@ wifi_drv_get_hw_feature_data(void *priv, u16 *num_modes, u16 *flags, u8 *dfs_dom
     *num_modes = 0;
     *flags = 0; 
     *dfs_domain = 0;
-#if !(defined(VNTXER5_PORT) || defined(TARGET_GEMINI7_2))
+#if !(defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_))
     msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, NULL, NLM_F_DUMP, NL80211_CMD_GET_WIPHY);
     if (msg == NULL) {
         wifi_hal_error_print("%s:%d: Failed to create message\n", __func__, __LINE__);
@@ -15580,7 +15674,7 @@ wifi_drv_get_hw_feature_data(void *priv, u16 *num_modes, u16 *flags, u8 *dfs_dom
         nl80211_dump_chan_list(modes, *num_modes);
         return modes;
     }
-#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT || TARGET_GEMINI7_2
+#endif // CONFIG_HW_CAPABILITIES || VNTXER5_PORT || _MERCURY_PRODUCT_REQ_
     return NULL;
 }
 
@@ -16163,11 +16257,19 @@ int set_bss_param(void *priv, struct wpa_driver_ap_params *params)
 static void nl80211_control_port_frame (wifi_interface_info_t* interface, struct nlattr **tb)
 {
     u8 *src_addr;
+    size_t src_addr_len;
     u16 ethertype;
 
     if (!tb[NL80211_ATTR_MAC] ||
             !tb[NL80211_ATTR_FRAME] ||
             !tb[NL80211_ATTR_CONTROL_PORT_ETHERTYPE]) {
+        return;
+    }
+
+    src_addr_len = nla_len(tb[NL80211_ATTR_MAC]);
+    if (src_addr_len < sizeof(mac_address_t)) {
+        wifi_hal_error_print("%s:%d: invalid control-port source MAC len=%u\n",
+            __func__, __LINE__, (unsigned int)src_addr_len);
         return;
     }
 
@@ -16204,11 +16306,16 @@ static void nl80211_control_port_frame (wifi_interface_info_t* interface, struct
                     }
 #endif
                 } else {
+                    size_t eapol_len = nla_len(tb[NL80211_ATTR_FRAME]);
+                    if (eapol_len == 0 || eapol_len > sizeof(interface->u.sta.rx_eapol_buff)) {
+                        wifi_hal_error_print("%s:%d invalid control-port EAPOL len=%u\n", __func__, __LINE__, (unsigned int)eapol_len);
+                        return;
+                    }
+
                     interface->u.sta.pending_rx_eapol = true;
-                    memcpy(interface->u.sta.rx_eapol_buff, nla_data(tb[NL80211_ATTR_FRAME]),
-                        nla_len(tb[NL80211_ATTR_FRAME]));
-                    interface->u.sta.buff_len = nla_len(tb[NL80211_ATTR_FRAME]);
-                    memcpy(interface->u.sta.src_addr, src_addr, strlen((char *)src_addr) + 1);
+                    memcpy(interface->u.sta.rx_eapol_buff, nla_data(tb[NL80211_ATTR_FRAME]), eapol_len);
+                    interface->u.sta.buff_len = (int)eapol_len;
+                    memcpy(interface->u.sta.src_addr, src_addr, sizeof(mac_address_t));
                 }
             }
             break;
@@ -16728,7 +16835,7 @@ int wifi_drv_set_supp_port(void *priv, int authorized)
     interface = (wifi_interface_info_t *)priv;
     backhaul = &interface->u.sta.backhaul;
 
-#if defined(CONFIG_VENDOR_COMMANDS) || (TARGET_GEMINI7_2)
+#if defined(CONFIG_VENDOR_COMMANDS) || (_MERCURY_PRODUCT_REQ_)
     if (interface->u.sta.state <= WPA_ASSOCIATED && !authorized) {
         wifi_hal_error_print("nl80211: Skip set_supp_port(unauthorized) while not associated\n");
         return 0;
@@ -18220,7 +18327,7 @@ int wifi_drv_wps_event_notify_cb(void *ctx, unsigned int event, void *data)
         }
     }
 
-#if !defined(TARGET_GEMINI7_2)
+#if !defined(_MERCURY_PRODUCT_REQ_)
     if (event == WPS_EV_SUCCESS) {
         wifi_hal_wps_cancel_on_other_radios(interface);
     }
@@ -19231,11 +19338,7 @@ static bool add_eid_rnr_bss(struct hostapd_data *hapd, struct hostapd_data *repo
     if (!(*tbtt_count)) {
         *tbtt_count_pos = eid++;
         *eid++ = tbtt_info_len;
-#ifdef CONFIG_GENERIC_MLO
         *eid++ = (op_class == 137 ? 134 : op_class);
-#else
-        *eid++ = op_class;
-#endif
         *eid++ = bss->iconf->channel;
         *len += RNR_TBTT_HEADER_LEN;
     }
@@ -20931,14 +21034,14 @@ const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
     .set_bssid_blacklist = wifi_drv_set_bssid_blacklist,
 #endif /* CONFIG_DRIVER_NL80211_QCA */
     .configure_data_frame_filters = wifi_drv_configure_data_frame_filters,
-#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT) || defined(TARGET_GEMINI7_2)
+#if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)
     .get_ext_capab = wifi_drv_get_ext_capab,
 #if HOSTAPD_VERSION >= 211
 #ifdef CONFIG_IEEE80211BE
     .get_mld_capab = wifi_drv_get_mld_capab,
 #endif /* CONFIG_IEEE80211BE */
 #endif /* HOSTAPD_VERSION >= 211 */
-#endif /* CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT || TARGET_GEMINI7_2 */
+#endif /* CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT || _MERCURY_PRODUCT_REQ_ */
     .update_connect_params = wifi_drv_update_connection_params,
     .send_external_auth_status = wifi_drv_send_external_auth_status,
     .set_4addr_mode = wifi_drv_set_4addr_mode,
@@ -21118,7 +21221,7 @@ const struct wpa_driver_ops g_wpa_supplicant_driver_nl80211_ops = {
 #endif /* CONFIG_DRIVER_NL80211_QCA */
     .configure_data_frame_filters = wifi_drv_configure_data_frame_filters,
 #if defined(CONFIG_HW_CAPABILITIES) || defined(CMXB7_PORT) || defined(VNTXER5_PORT) || \
-    defined(TARGET_GEMINI7_2)
+    defined(_MERCURY_PRODUCT_REQ_)
     .get_ext_capab = wifi_drv_get_ext_capab,
 #endif /* CONFIG_HW_CAPABILITIES || CMXB7_PORT || VNTXER5_PORT */
     .update_connect_params = wifi_drv_update_connection_params,
