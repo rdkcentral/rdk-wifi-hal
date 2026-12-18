@@ -1100,6 +1100,8 @@ INT wifi_hal_connect(INT ap_index, wifi_bss_info_t *bss)
         return WIFI_HAL_INVALID_ARGUMENTS;    // RDKB-45724 - Returns -4 when the ap index is not suitable for station mode
     }
 
+    nl80211_sta_cancel_nodev_disconnect(interface);
+
     backhaul = &interface->u.sta.backhaul;
 
     if ((bss != NULL) && (memcmp(null_mac, bss->bssid, sizeof(bssid_t)) != 0)) {
@@ -1138,6 +1140,7 @@ INT wifi_hal_disconnect(INT ap_index)
 {
     wifi_interface_info_t *interface;
     wifi_vap_info_t *vap;
+    int ret;
 
     if ((interface = get_interface_by_vap_index(ap_index)) == NULL) {
         wifi_hal_error_print("%s:%d:interface for ap index:%d not found\n", __func__, __LINE__, ap_index);
@@ -1150,7 +1153,11 @@ INT wifi_hal_disconnect(INT ap_index)
         return WIFI_HAL_INVALID_ARGUMENTS;     // RDKB-45722 - Returns -4 when the ap index is not suitable for station mode
     }
 
-    if (nl80211_disconnect_sta(interface) != 0) {
+    ret = nl80211_disconnect_sta(interface);
+    if (ret != 0) {
+        if (ret == -ENODEV) {
+            nl80211_sta_schedule_nodev_disconnect(interface);
+        }
         return RETURN_ERR;
     }
 

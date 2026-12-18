@@ -8289,7 +8289,7 @@ int nl80211_disconnect_sta(wifi_interface_info_t *interface)
     wifi_hal_error_print("%s:%d: disconnect command failed: ret=%d (%s)\n", __func__, __LINE__,
                       ret, strerror(-ret));
 
-    return -1;
+    return ret;
 }
 
 
