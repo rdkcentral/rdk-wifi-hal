@@ -18676,7 +18676,9 @@ int nl80211_start_dfs_cac(wifi_radio_info_t *radio)
     wifi_hal_info_print("%s:%d iface_freq:%d freq:%d freq1:%d chan:%u seg0:%u sec_chan_offset:%d opclass:%u \n",__FUNCTION__, __LINE__, interface->u.ap.iface.freq, freq, freq1,
                          radio->oper_param.channel, seg0, sec_chan_offset, radio->oper_param.operatingClass);
 
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
     update_hostap_iface(interface);
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
 
     dfs_interface = hash_map_get_first(radio->interface_map);
     while(dfs_interface != NULL) {
