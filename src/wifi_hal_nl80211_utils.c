@@ -149,8 +149,13 @@ static wifi_interface_name_idex_map_t static_interface_index_map[] = {
 #endif /* QCOM_ATH12K_PORT */
 
 #if defined(_MERCURY_PRODUCT_REQ_) // for Qualcomm based platforms
+#if defined(CONFIG_MLO)
+    { 1, 0,  "home-ap-24",   "mld0", "br-home",  100,   0,  "private_ssid_2g" },
+    { 2, 1,  "home-ap-50",   "mld0", "br-home",  100,   1,  "private_ssid_5g" },
+#else
     { 1, 0,  "home-ap-24",   "", "br-home",  100,   0,  "private_ssid_2g" },
     { 2, 1,  "home-ap-50",   "", "br-home",  100,   1,  "private_ssid_5g" },
+#endif /* CONFIG_MLO */
     { 1, 0,  "svc-e-ap-24",  "", "br-home",  101,   2,  "iot_ssid_2g"},
     { 2, 1,  "svc-e-ap-50",  "", "br-home",  101,   3,  "iot_ssid_5g"},
     { 1, 0,  "bhaul-ap-24",  "", "",           0,  12,  "mesh_backhaul_2g" },
@@ -532,6 +537,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
 #endif
 
 #ifdef BANANA_PI_PORT // for reference device platforms
@@ -567,6 +574,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
 #endif
 
 #ifdef TCXB7_PORT // for Broadcom based platforms
@@ -602,6 +611,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
 #endif
 
 #ifdef QCOM_ATH12K_PORT // for Qualcomm based platforms
@@ -637,6 +648,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
 #endif /* QCOM_ATH12K_PORT */
 
 #if defined(VNTXER5_PORT)
@@ -672,6 +685,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
 #endif
 
 #ifdef _MERCURY_PRODUCT_REQ_
@@ -707,6 +722,12 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+#if defined (CONFIG_IEEE80211BE) && defined(CONFIG_MLO)
+    platform_get_mld_address_default,
+#else
+    NULL,
+#endif
 #endif 
 
 #ifdef TCXB8_PORT // for Broadcom based platforms
@@ -742,6 +763,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    platform_set_repurposed_bss_profile,
+    NULL,
 #endif
 
 
@@ -778,6 +801,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
 #endif
 
 #ifdef XB10_PORT // for Broadcom based platforms
@@ -818,6 +843,12 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    platform_set_repurposed_bss_profile,
+#ifdef CONFIG_IEEE80211BE
+    platform_get_mld_address_default,
+#else
+    NULL,
+#endif
 #endif
 
 #ifdef SCXER10_PORT // for Broadcom based platforms
@@ -853,6 +884,12 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    platform_set_repurposed_bss_profile,
+#ifdef CONFIG_IEEE80211BE
+    platform_get_mld_address_default,
+#else
+    NULL,
+#endif
 #endif
 
 #ifdef SCXF10_PORT // for Broadcom based platforms
@@ -888,6 +925,12 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    platform_set_repurposed_bss_profile,
+#ifdef CONFIG_IEEE80211BE
+    platform_get_mld_address_default,
+#else
+    NULL,
+#endif
 #endif
 
 #ifdef XER2_PORT // For XER2 Broadcom Platform
@@ -923,6 +966,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    platform_set_repurposed_bss_profile,
+    NULL,
 #endif
 
 #ifdef CMXB7_PORT
@@ -958,6 +1003,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
 #endif
 
 #ifdef XLE_PORT // for Broadcom XLE
@@ -993,6 +1040,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
 #endif
 
 #ifdef SKYSR213_PORT // for Broadcom HUB6
@@ -1028,6 +1077,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
 #endif
 #ifdef RDKB_ONE_WIFI_PROD // for Broadcom based platforms
     "rdkb",
@@ -1062,6 +1113,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
 #endif
     
 };
@@ -1664,6 +1717,58 @@ static unsigned int get_sizeof_radio_interfaces_map(void)
 #else
     return l_radio_interface_map_size;
 #endif
+}
+
+bool is_wifi_hal_vap_hotspot_secure_2g(unsigned int ap_index)
+{
+    unsigned int i;
+
+    for (i = 0; i < get_sizeof_interfaces_index_map(); i++) {
+        if (interface_index_map[i].index == ap_index &&
+            strcmp(interface_index_map[i].vap_name, "hotspot_secure_2g") == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int get_private_2g_vap_index(void)
+{
+    unsigned int i;
+
+    for (i = 0; i < get_sizeof_interfaces_index_map(); i++) {
+        if (strcmp(interface_index_map[i].vap_name, "private_ssid_2g") == 0) {
+            return (int)interface_index_map[i].index;
+        }
+    }
+    return -1;
+}
+
+bool wifi_hal_is_private_2g_target(const wifi_vap_info_t *vap)
+{
+#if defined(TCXB8_PORT) || defined(XB10_PORT) || defined(SCXER10_PORT) || defined(SCXF10_PORT) || \
+    defined(XER2_PORT) || defined(XLE_PORT)
+    return vap != NULL && vap->vap_mode == wifi_vap_mode_ap &&
+        strncmp(vap->vap_name, "hotspot_secure_2g", sizeof(vap->vap_name)) == 0;
+#else
+    (void)vap;
+    return false;
+#endif
+}
+
+bool wifi_hal_is_repurposed_private_2g(const wifi_vap_info_t *vap)
+{
+    return wifi_hal_is_private_2g_target(vap) &&
+        strncmp(vap->repurposed_vap_name, WIFI_REPURPOSED_PRIVATE_2G_NAME,
+            sizeof(vap->repurposed_vap_name)) == 0;
+}
+
+bool wifi_hal_repurposed_private_2g_valid(const wifi_vap_info_t *vap)
+{
+    return wifi_hal_is_repurposed_private_2g(vap) &&
+        !vap->u.bss_info.mld_info.common_info.mld_enable &&
+        !vap->u.bss_info.bssTransitionActivated && !vap->u.bss_info.bssHotspot &&
+        (!vap->u.bss_info.enabled || vap->bridge_name[0] != '\0');
 }
 
 BOOL is_wifi_hal_vap_private(UINT ap_index)
@@ -4723,6 +4828,18 @@ platform_set_beacon_prot_t get_platform_set_beacon_prot_fn()
 {
     return driver_info.platform_set_beacon_prot_fn;
 }
+
+platform_set_repurposed_bss_profile_t get_platform_set_repurposed_bss_profile_fn()
+{
+    return driver_info.platform_set_repurposed_bss_profile_fn;
+}
+
+#ifdef CONFIG_IEEE80211BE
+platform_mld_address_default_t get_platform_mld_address_default_fn()
+{
+    return driver_info.platform_mld_address_default_fn;
+}
+#endif /* CONFIG_IEEE80211BE */
 
 bool lsmod_by_name(const char *name)
 {
