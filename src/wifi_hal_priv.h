@@ -810,8 +810,9 @@ typedef int    (* platform_set_dfs_t)(wifi_radio_index_t index, wifi_radio_opera
 typedef int    (* platform_get_radio_caps_t)(wifi_radio_index_t index);
 typedef int    (* platform_get_RegDomain_t)(wifi_radio_index_t index, uint *reg_domain);
 typedef int    (* platform_set_beacon_prot_t)(uint apIndex, bool enabled);
-typedef void   (* platform_set_repurposed_bss_profile_t)(wifi_interface_info_t *interface,
+typedef void (*platform_set_repurposed_bss_profile_t)(wifi_interface_info_t *interface,
     const wifi_vap_info_t *vap);
+typedef int (*platform_get_eco_mode_t)(unsigned int rdk_radio_index, bool *eco_mode);
 typedef int    (* platform_mld_address_default_t)(UINT vap_index, mac_address_t out_addr);
 
 int wifi_hal_parse_rrm_beacon_rep(wifi_interface_info_t *interface, char *buff,
@@ -904,6 +905,7 @@ typedef struct {
     platform_set_beacon_prot_t platform_set_beacon_prot_fn;
     platform_set_repurposed_bss_profile_t platform_set_repurposed_bss_profile_fn;
     platform_mld_address_default_t    platform_mld_address_default_fn;
+    platform_get_eco_mode_t           platform_get_eco_mode_fn;
 } wifi_driver_info_t;
 
 typedef enum bm_sta_rssi_type {
@@ -1440,6 +1442,7 @@ extern int platform_set_neighbor_report(uint apIndex, uint add, mac_address_t ma
 extern int platform_get_radio_phytemperature(wifi_radio_index_t index, wifi_radioTemperature_t *radioPhyTemperature);
 extern int platform_set_offload_mode(void* priv, uint offload_mode);
 extern int platform_get_radio_caps(wifi_radio_index_t index);
+extern int platform_get_eco_mode(unsigned int rdk_radio_index, bool *eco_mode);
 
 #ifdef CMXB7_PORT
 extern int platform_get_vap_measurements(void *priv, struct intel_vendor_vap_info *vap_info);
@@ -1507,6 +1510,7 @@ platform_mld_address_default_t      get_platform_mld_address_default_fn();
 
 INT get_default_mld_address(UINT vap_index, mac_address_t out_addr);
 #endif /* CONFIG_IEEE80211BE */
+platform_get_eco_mode_t               get_platform_get_eco_mode_fn();
 INT wifi_hal_wps_event(wifi_wps_event_t data);
 INT wifi_hal_get_default_wps_pin(char *pin);
 

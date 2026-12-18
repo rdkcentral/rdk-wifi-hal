@@ -6543,6 +6543,23 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
 #endif /* !QCOM_ATH12K_PORT */
 
     phy_index = nla_get_u32(tb[NL80211_ATTR_WIPHY]);
+
+    platform_get_eco_mode_t platform_get_eco_mode_fn = get_platform_get_eco_mode_fn();
+    if (platform_get_eco_mode_fn != NULL) {
+        int rdk_radio_index = get_rdk_radio_index(phy_index);
+        bool eco_mode = false;
+
+        platform_get_eco_mode_fn(rdk_radio_index, &eco_mode);
+        wifi_hal_dbg_print("%s:%d: eco mode : %d rdk_radio_index : %d phy_index : %d\n", __func__,
+            __LINE__, eco_mode, rdk_radio_index, phy_index);
+        if (eco_mode == true) {
+            wifi_hal_info_print(
+                "%s:%d: skipping due to eco mode : %d rdk_radio_index : %d phy_index : %d\n",
+                __func__, __LINE__, eco_mode, rdk_radio_index, phy_index);
+            return NL_SKIP;
+        }
+    }
+
 #ifdef CONFIG_WIFI_EMULATOR
     static unsigned int interface_radio_index = 0;
     static unsigned int prev_tidx = UINT_MAX;
