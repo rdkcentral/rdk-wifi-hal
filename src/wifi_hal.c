@@ -706,6 +706,33 @@ void wifi_hal_deauth(int vap_index, int status, uint8_t *mac)
     return;
 }
 
+INT wifi_getRadioOperatingParameters(wifi_radio_index_t index,
+    wifi_radio_operationParam_t *operationParam)
+{
+    wifi_radio_info_t *radio;
+
+    RADIO_INDEX_ASSERT(index);
+    NULL_PTR_ASSERT(operationParam);
+
+    radio = get_radio_by_rdk_index(index);
+    if (radio == NULL) {
+        wifi_hal_error_print("%s:%d: Could not find radio index:%d\n", __func__, __LINE__, index);
+        return RETURN_ERR;
+    }
+
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+    if (!radio->configured) {
+        pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+        wifi_hal_error_print("%s:%d: Radio index:%d is not configured\n",
+            __func__, __LINE__, index);
+        return RETURN_ERR;
+    }
+    memcpy(operationParam, &radio->oper_param, sizeof(*operationParam));
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+
+    return RETURN_OK;
+}
+
 INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_operationParam_t *operationParam)
 {
     wifi_radio_info_t *radio;
@@ -763,15 +790,6 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
         wifi_hal_error_print("%s:%d:Could not find radio index:%d\n", __func__, __LINE__, index);
         return RETURN_ERR;
     }
-
-#ifdef EASY_MESH_NODE
-    if (radio->configured &&
-        memcmp(&radio->oper_param, operationParam, sizeof(*operationParam)) == 0) {
-        wifi_hal_dbg_print("%s:%d: radio index:%d configuration unchanged, skipping apply\n",
-            __func__, __LINE__, index);
-        return RETURN_OK;
-    }
-#endif // EASY_MESH_NODE
 
     if ((set_radio_pre_init_fn = get_platform_set_radio_pre_init_fn()) != NULL) {
         if (set_radio_pre_init_fn(index, operationParam) < 0){
