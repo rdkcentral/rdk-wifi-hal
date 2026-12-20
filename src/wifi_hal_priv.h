@@ -812,6 +812,7 @@ typedef int    (* platform_get_RegDomain_t)(wifi_radio_index_t index, uint *reg_
 typedef int    (* platform_set_beacon_prot_t)(uint apIndex, bool enabled);
 typedef void   (* platform_set_repurposed_bss_profile_t)(wifi_interface_info_t *interface,
     const wifi_vap_info_t *vap);
+typedef int    (* platform_mld_address_default_t)(UINT vap_index, mac_address_t out_addr);
 
 int wifi_hal_parse_rrm_beacon_rep(wifi_interface_info_t *interface, char *buff,
         size_t len, struct rrm_measurement_beacon_report *meas_rep);
@@ -902,6 +903,7 @@ typedef struct {
     platform_get_RegDomain_t platform_get_RegDomain_fn;
     platform_set_beacon_prot_t platform_set_beacon_prot_fn;
     platform_set_repurposed_bss_profile_t platform_set_repurposed_bss_profile_fn;
+    platform_mld_address_default_t    platform_mld_address_default_fn;
 } wifi_driver_info_t;
 
 typedef enum bm_sta_rssi_type {
@@ -1069,6 +1071,9 @@ int     nl80211_retry_interface_enable(wifi_interface_info_t *interface, bool en
 void    nl80211_steering_event(UINT steeringgroupIndex, wifi_steering_event_t *event);
 int nl80211_connect_sta(wifi_interface_info_t *interface);
 int init_wpa_supplicant(wifi_interface_info_t *interface);
+#if HOSTAPD_VERSION >= 212 || defined(HOSTAPD_211_V6)
+struct hostapd_multi_hw_info *wifi_drv_get_multi_hw_info(void *priv, unsigned int *num_multi_hws);
+#endif
 
 #ifdef QCOM_ATH12K_PORT
 int wifi_hal_set_intf_offload_type(void *priv, unsigned int vendor_id,
@@ -1341,7 +1346,7 @@ int nl80211_drv_mlo_msg(struct nl_msg *msg, struct nl_msg **msg_mlo, void *priv,
 int nl80211_send_mlo_msg(struct nl_msg *msg);
 void wifi_drv_get_phy_eht_cap_mac(struct eht_capabilities *eht_capab, struct nlattr **tb);
 int update_hostap_mlo(wifi_interface_info_t *interface);
-#if (HOSTAPD_VERSION >= 211)
+#if (HOSTAPD_VERSION >= 211 || (defined(_MERCURY_PRODUCT_REQ_) && defined(CONFIG_MLO)))
 void wifi_get_mld_eml_cap(const u16 mld_cap, const u16 eml_cap, wifi_multi_link_modes_t *mode_val, BOOL *tid_neg);
 #endif
 #endif /* CONFIG_IEEE80211BE */
@@ -1446,6 +1451,9 @@ extern int platform_get_reg_domain(wifi_radio_index_t radioIndex, UINT *reg_doma
 extern int platform_set_beacon_prot(uint apIndex, bool isEnabled);
 extern void platform_set_repurposed_bss_profile(wifi_interface_info_t *interface,
     const wifi_vap_info_t *vap);
+#ifdef CONFIG_IEEE80211BE
+extern int platform_get_mld_address_default(UINT vap_index, mac_address_t out_addr);
+#endif /* CONFIG_IEEE80211BE */
 
 #if defined(VNTXER5_PORT)
 INT platform_create_interface_attributes(struct nl_msg **msg_ptr, wifi_radio_info_t *radio,
@@ -1494,7 +1502,11 @@ platform_get_radio_caps_t           get_platform_get_radio_caps_fn();
 platform_get_RegDomain_t get_platform_get_RegDomain_fn();
 platform_set_beacon_prot_t get_platform_set_beacon_prot_fn();
 platform_set_repurposed_bss_profile_t get_platform_set_repurposed_bss_profile_fn();
+#ifdef CONFIG_IEEE80211BE
+platform_mld_address_default_t      get_platform_mld_address_default_fn();
 
+INT get_default_mld_address(UINT vap_index, mac_address_t out_addr);
+#endif /* CONFIG_IEEE80211BE */
 INT wifi_hal_wps_event(wifi_wps_event_t data);
 INT wifi_hal_get_default_wps_pin(char *pin);
 

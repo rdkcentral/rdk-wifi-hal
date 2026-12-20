@@ -393,6 +393,13 @@ void platform_set_repurposed_bss_profile(wifi_interface_info_t *interface,
 {
 }
 
+#ifdef CONFIG_IEEE80211BE
+int platform_get_mld_address_default(UINT vap_index, mac_address_t out_addr)
+{
+    return RETURN_OK;
+}
+#endif
+
 INT wifi_getApDeviceRSSI(INT ap_index, CHAR *MAC, INT *output_RSSI)
 {
     return 0;
