@@ -2920,6 +2920,33 @@ void wifi_hal_rnr_init(wifi_radio_index_t radio_index, const char *ssid)
 }
 #endif // FEATURE_SINGLE_PHY
 
+INT wifi_hal_setScanAllSsids(wifi_radio_index_t index, bool enable)
+{
+    wifi_radio_info_t *radio;
+    wifi_interface_info_t *interface;
+
+    RADIO_INDEX_ASSERT(index);
+
+    radio = get_radio_by_rdk_index(index);
+    if (radio == NULL) {
+        wifi_hal_stats_error_print("%s:%d:Could not find radio for index: %d\n", __func__, __LINE__, index);
+        return RETURN_ERR;
+    }
+
+    for (interface = hash_map_get_first(radio->interface_map); interface != NULL;
+         interface = hash_map_get_next(radio->interface_map, interface)) {
+        if (interface->vap_info.vap_mode == wifi_vap_mode_sta) {
+            pthread_mutex_lock(&interface->scan_state_mutex);
+            interface->scan_all_ssids = enable;
+            pthread_mutex_unlock(&interface->scan_state_mutex);
+            return RETURN_OK;
+        }
+    }
+
+    wifi_hal_stats_error_print("%s:%d:Could not find sta interface on radio index: %d\n", __func__, __LINE__, index);
+    return RETURN_ERR;
+}
+
 INT wifi_hal_startScan(wifi_radio_index_t index, wifi_neighborScanMode_t scan_mode, INT dwell_time, UINT num, UINT *chan_list)
 {
     wifi_radio_info_t *radio;
@@ -3027,8 +3054,19 @@ INT wifi_hal_startScan(wifi_radio_index_t index, wifi_neighborScanMode_t scan_mo
         return RETURN_ERR;
     }
     
-    strcpy(ssid_list[0], get_vap_ssid(vap));
-    wifi_hal_stats_info_print("%s:%d: Scan Frequencies:%s \n", __func__, __LINE__, chan_list_str);
+    pthread_mutex_lock(&interface->scan_state_mutex);
+    interface->scan_all_ssids_active = interface->scan_all_ssids;
+    interface->scan_all_ssids = false;
+    pthread_mutex_unlock(&interface->scan_state_mutex);
+
+    // A wildcard (empty) SSID probes every network instead of only the configured one
+    if (interface->scan_all_ssids_active) {
+        ssid_list[0][0] = '\0';
+    } else {
+        strcpy(ssid_list[0], get_vap_ssid(vap));
+    }
+    wifi_hal_stats_info_print("%s:%d: Scan Frequencies:%s all_ssids:%d\n", __func__, __LINE__,
+        chan_list_str, interface->scan_all_ssids_active);
 
     pthread_mutex_lock(&interface->scan_info_mutex);
     hash_map_cleanup(interface->scan_info_map);
