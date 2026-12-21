@@ -9451,6 +9451,14 @@ int nl80211_switch_channel(wifi_radio_info_t *radio)
     bool is_first_interface = true;
     struct csa_settings csa_settings;
 
+    ret = platform_switch_channel_in_cac(radio);
+    if (ret <= 0) {
+        if (ret < 0) {
+            wifi_hal_error_print("%s:%d: Failed to switch channel while in CAC\n", __func__, __LINE__);
+        }
+        return ret;
+    }
+
     ret = fill_csa_params(radio, &csa_settings);
     if (ret != 0) {
         wifi_hal_error_print("%s:%d: Failed to fill CSA params for radio %d\n", __func__, __LINE__,
