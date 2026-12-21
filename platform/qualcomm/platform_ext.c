@@ -1861,6 +1861,84 @@ static void process_event_to_onewifi(const char *ifname,
     }
 }
 
+#ifdef _MERCURY_PRODUCT_REQ_
+static bool qca_cac_in_progress(const char *ifname)
+{
+    FILE *fp = NULL;
+    char cmd[DEFAULT_CMD_SIZE];
+    char buf[MAX_BUF_SIZE];
+    bool ret = false;
+
+    if (ifname == NULL) {
+        wifi_hal_error_print("%s:%d: No interface name provided\n", __func__, __LINE__);
+        return ret;
+    }
+
+    snprintf(cmd, sizeof(cmd), "exttool --interface %s --list_chan_state", ifname);
+    fp = popen(cmd, "r");
+    if (fp == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to execute command\n", __func__, __LINE__);
+        return ret;
+    }
+
+    while (fgets(buf, sizeof(buf), fp) != NULL) {
+        if (strstr(buf, "DFS_CAC_STARTED")) {
+            ret = true;
+            break;
+        }
+    }
+
+    pclose(fp);
+    return ret;
+}
+
+int platform_switch_channel_in_cac(wifi_radio_info_t *radio)
+{
+    wifi_interface_info_t *primary_interface = NULL;
+    wifi_interface_info_t *interface = NULL;
+    char mode[DEFAULT_CMD_SIZE] = { 0 };
+    char cmd[DEFAULT_CMD_SIZE];
+    int ret = 0;
+
+    if (radio == NULL) {
+        wifi_hal_error_print("%s:%d: radio is NULL\n", __func__, __LINE__);
+        return 1;
+    }
+
+    primary_interface = get_primary_interface(radio);
+    if (primary_interface == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to get primary interface\n", __func__, __LINE__);
+        return 1;
+    }
+
+    if (radio->rdk_radio_index >= MAX_NUM_RADIOS ||
+        !qca_cac_in_progress(primary_interface->name)) {
+        return 1;
+    }
+
+    hash_map_foreach(radio->interface_map, interface) {
+        if (interface->vap_info.vap_mode != wifi_vap_mode_ap ||
+            !interface->vap_info.u.bss_info.enabled) {
+            continue;
+        }
+
+        qca_getRadioMode(radio->rdk_radio_index, &radio->oper_param, mode);
+        wifi_hal_info_print("%s:%d: radio %d in CAC, set channel %u mode %s on %s\n", __func__,
+            __LINE__, radio->rdk_radio_index, radio->oper_param.channel, mode, interface->name);
+
+        ret |= nl80211_interface_enable(interface->name, false);
+        snprintf(cmd, sizeof(cmd), "cfg80211tool %s mode %s", interface->name, mode);
+        ret |= system(cmd);
+        snprintf(cmd, sizeof(cmd), "iwconfig %s channel %u", interface->name,
+            radio->oper_param.channel);
+        ret |= system(cmd);
+        ret |= nl80211_interface_enable(interface->name, true);
+    }
+
+    return ret ? -1 : 0;
+}
+#endif
+
 static void parse_iwcustom_buffer(const void *buf, unsigned int len)
 {
     const struct nlmsghdr *hdr;
