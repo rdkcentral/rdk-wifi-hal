@@ -55,7 +55,10 @@ static unsigned int interface_index_map_size;
 static wifi_interface_name_idex_map_t static_interface_index_map[] = {
 #ifdef RASPBERRY_PI_PORT
 #if defined(PLATFORM_LINUX)
-    {0, 0,  "wlan0",   "",  "brlan0",    0,    0,     "private_ssid_5g"},
+    /* Raspberry Pi PLATFORM_LINUX: no longer actively used.
+     * Development has moved to Banana Pi and other platforms. This minimal fallback is kept
+     * for backwards compatibility only. For active platforms, InterfaceMap.json is used. */
+    {0, 0,  "wlan0",   "",  "brlan0",    0,    0,      "private_ssid_2g"},
 #else
     {0, 0,  "wlan0",   "",  "brlan0",    0,    0,      "private_ssid_2g"},
     {1, 1,  "wlan1",   "",  "brlan0",    0,    1,      "private_ssid_5g"},
@@ -5691,85 +5694,6 @@ void init_interface_map(void)
 }
 #endif /* CONFIG_WIFI_EMULATOR */
 
-void concat_band_to_vap_name(wifi_vap_name_t vap_name, unsigned int rdk_radio_index)
-{
-    switch (rdk_radio_index) {
-    case 0:
-        strncat((char *)vap_name, "2g", strlen("2g") + 1);
-        break;
-    case 1:
-        strncat((char *)vap_name, "5g", strlen("5g") + 1);
-        break;
-    case 2:
-        strncat((char *)vap_name, "6g", strlen("6g") + 1);
-        break;
-    default:
-        wifi_hal_error_print("%s:%d: Invalid rdk_radio_index:%d for vap_name:%s\n", __func__,
-            __LINE__, rdk_radio_index, vap_name);
-    }
-}
-
-int configure_vap_name_basedon_colocated_mode(char *ifname, int colocated_mode)
-{
-    unsigned int index = 0, i = 0;
-    wifi_interface_info_t *interface = NULL;
-    int vap_count = 0;
-    int index_map_size = get_sizeof_interfaces_index_map();
-    for (index = 0; index < index_map_size; index++) {
-        if (strncmp(interface_index_map[index].interface_name, ifname, strlen(ifname)) == 0) {
-            switch (colocated_mode) {
-            case 0:
-                strcpy((char *)interface_index_map[index].vap_name, "mesh_sta_");
-                concat_band_to_vap_name((char *)interface_index_map[index].vap_name,
-                    interface_index_map[index].rdk_radio_index);
-                break;
-            case 1:
-                for (i = 0; i < index_map_size; i++) {
-                    if (interface_index_map[i].rdk_radio_index ==
-                        interface_index_map[index].rdk_radio_index) {
-                        vap_count++;
-                    }
-                }
-                /* If only one VAP in collocated mode, configure it as mesh_back_haul */
-                if (vap_count == 1) {
-                    strcpy((char *)interface_index_map[index].vap_name, "mesh_backhaul_");
-                    concat_band_to_vap_name((char *)interface_index_map[index].vap_name,
-                        interface_index_map[index].rdk_radio_index);
-                }
-                /* Check the interface should be either fronthaul or backhaul */
-                if (is_wifi_hal_vap_private(interface_index_map[index].index) == false &&
-                    is_wifi_hal_vap_mesh_backhaul(interface_index_map[index].index) == false) {
-                    /* Error case */
-                    wifi_hal_error_print(
-                        "%s:%d: Invalid vap_name:%s for ifname:%s for colocated_mode:%d\n",
-                        __func__, __LINE__, interface_index_map[index].vap_name, ifname,
-                        colocated_mode);
-                    return -1;
-                }
-                break;
-            default:
-                /* Error case */
-                wifi_hal_error_print("%s:%d: Invalid colocated_mode:%d for ifname:%s\n", __func__,
-                    __LINE__, colocated_mode, ifname);
-                return -1;
-            }
-            wifi_hal_dbg_print("%s:%d: vap_name:%s configured for ifname:%s vap_index:%d\n",
-                __func__, __LINE__, interface_index_map[index].vap_name, ifname,
-                interface_index_map[index].index);
-            if (colocated_mode == 0) {
-                interface = get_interface_by_vap_index(interface_index_map[index].index);
-                if (interface != NULL && interface->vap_info.vap_mode == wifi_vap_mode_ap) {
-                    memset(&interface->u, 0, sizeof(interface->u));
-                }
-            }
-            return 0;
-        }
-    }
-    wifi_hal_error_print("%s:%d: Interface:%s not present in interface_index_map\n", __func__,
-        __LINE__, ifname);
-    return -1;
-}
-
 int bw_enum_to_mhz(wifi_channelBandwidth_t chwid)
 {
     switch (chwid) {
@@ -5954,7 +5878,7 @@ wifi_interface_info_t *wifi_hal_get_first_mld_interface(wifi_interface_info_t *i
     wifi_radio_info_t *radio;
     wifi_interface_info_t *interface_iter;
 
-    if (!wifi_hal_is_mld_enabled(interface)) {
+    if (interface->vap_info.vap_mode != wifi_vap_mode_ap || !wifi_hal_is_mld_enabled(interface)) {
         return interface;
     }
 
@@ -5967,6 +5891,10 @@ wifi_interface_info_t *wifi_hal_get_first_mld_interface(wifi_interface_info_t *i
         }
 
         hash_map_foreach(radio->interface_map, interface_iter) {
+            if (interface_iter->vap_info.vap_mode != wifi_vap_mode_ap) {
+                continue;
+            }
+
             if (!wifi_hal_is_mld_enabled(interface_iter)) {
                 continue;
             }
@@ -6224,6 +6152,12 @@ int reload_interface(wifi_interface_info_t *interface)
 {
     char *interface_name = wifi_hal_get_interface_name(interface);
 
+    if (interface->vap_info.vap_mode != wifi_vap_mode_ap) {
+        wifi_hal_dbg_print("%s:%d: interface:%s is not an AP, skipping hostapd reload\n", __func__,
+            __LINE__, interface_name);
+        return 0;
+    }
+
     wifi_hal_dbg_print("%s:%d: interface:%s reload hostapd config\n", __func__, __LINE__,
         interface_name);
 
@@ -6232,6 +6166,15 @@ int reload_interface(wifi_interface_info_t *interface)
 #endif /* CONFIG_GENERIC_MLO */
 
     pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+
+    if (interface->u.ap.hapd.iface == NULL || !interface->bss_started) {
+        /* BSS not started or already torn down — nothing to reload or deinit */
+        wifi_hal_dbg_print("%s:%d: interface:%s hapd iface not initialized, skipping reload\n",
+            __func__, __LINE__, interface_name);
+        pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+        return 0;
+    }
+
     if (hostapd_reload_config(interface->u.ap.hapd.iface) < 0) {
         wifi_hal_error_print("%s:%d: interface:%s failed to reload VAP configuration\n", __func__,
             __LINE__, interface_name);
@@ -6329,6 +6272,9 @@ static int reload_mlo_vap_configuration(wifi_interface_info_t *interface)
         }
 
         hash_map_foreach(radio->interface_map, interface_iter) {
+            if (interface_iter->vap_info.vap_mode != wifi_vap_mode_ap) {
+                continue;
+            }
             if (interface_iter->vap_info.u.bss_info.enabled == false) {
                 continue;
             }
@@ -6365,6 +6311,9 @@ static int reload_mlo_vap_configuration(wifi_interface_info_t *interface)
         wifi_radio_info_t *radio = get_radio_by_rdk_index(i);
 
         hash_map_foreach(radio->interface_map, interface_iter) {
+            if (interface_iter->vap_info.vap_mode != wifi_vap_mode_ap) {
+                continue;
+            }
             if (interface_iter->vap_info.u.bss_info.enabled == false) {
                 continue;
             }
