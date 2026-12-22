@@ -838,12 +838,8 @@ static void nl80211_connect_event(wifi_interface_info_t *interface, struct nlatt
 #endif
 }
 
-static void nl80211_disconnect_event(wifi_interface_info_t *interface, struct nlattr **tb)
+static void nl80211_sta_disconnected(wifi_interface_info_t *interface)
 {
-    mac_address_t mac;
-    mac_addr_str_t mac_str;
-    struct nlattr *attr;
-
     wifi_device_callbacks_t *callbacks;
     wifi_vap_info_t *vap;
     wifi_bss_info_t bss;
@@ -894,6 +890,8 @@ static void nl80211_disconnect_event(wifi_interface_info_t *interface, struct nl
     callbacks = get_hal_device_callbacks();
 
     if (callbacks->sta_conn_status_callback) {
+        memset(&bss, 0, sizeof(bss));
+        memset(&sta, 0, sizeof(sta));
         memcpy(bss.bssid, interface->u.sta.backhaul.bssid, sizeof(bssid_t));
 
 #ifdef CONFIG_WIFI_EMULATOR_EXT_AGENT
@@ -922,6 +920,56 @@ static void nl80211_disconnect_event(wifi_interface_info_t *interface, struct nl
 
         wpa_sm_deinit(interface->u.sta.wpa_sm);
         interface->u.sta.wpa_sm = NULL;
+    }
+}
+
+static bool nl80211_sta_is_cleaned_up(wifi_interface_info_t *interface)
+{
+    return interface->u.sta.state == WPA_DISCONNECTED && interface->u.sta.wpa_sm == NULL;
+}
+
+static void nl80211_sta_nodev_disconnect_handler(void *eloop_ctx, void *timeout_ctx)
+{
+    wifi_interface_info_t *interface = (wifi_interface_info_t *)eloop_ctx;
+
+    if (nl80211_sta_is_cleaned_up(interface)) {
+        wifi_hal_dbg_print("%s:%d: %s already disconnected and cleaned up\n", __func__, __LINE__,
+            interface->name);
+        return;
+    }
+
+    wifi_hal_info_print("%s:%d: %s is not available (state:%d), report sta disconnected\n",
+        __func__, __LINE__, interface->name, interface->u.sta.state);
+    nl80211_sta_disconnected(interface);
+}
+
+void nl80211_sta_schedule_nodev_disconnect(wifi_interface_info_t *interface)
+{
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+    eloop_cancel_timeout(nl80211_sta_nodev_disconnect_handler, interface, NULL);
+    eloop_register_timeout(0, 0, nl80211_sta_nodev_disconnect_handler, interface, NULL);
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+}
+
+/* Taking hapd_lock also waits for a handler already running on the nl thread to finish */
+void nl80211_sta_cancel_nodev_disconnect(wifi_interface_info_t *interface)
+{
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
+    eloop_cancel_timeout(nl80211_sta_nodev_disconnect_handler, interface, NULL);
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
+}
+
+static void nl80211_disconnect_event(wifi_interface_info_t *interface, struct nlattr **tb)
+{
+    mac_address_t mac;
+    mac_addr_str_t mac_str;
+    struct nlattr *attr;
+
+    if (nl80211_sta_is_cleaned_up(interface)) {
+        wifi_hal_info_print("%s:%d: %s already disconnected and cleaned up, skip notification\n",
+            __func__, __LINE__, interface->name);
+    } else {
+        nl80211_sta_disconnected(interface);
     }
 
     if ((attr = tb[NL80211_ATTR_REASON_CODE]) != NULL) {
