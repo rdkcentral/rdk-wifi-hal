@@ -248,12 +248,6 @@ int platform_get_channel_bandwidth(wifi_radio_index_t index,  wifi_channelBandwi
     return 0;
 }
 
-int platform_update_radio_presence(void)
-{
-    wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);    
-    return 0;
-}
-
 int nvram_get_mgmt_frame_power_control(int vap_index, int* output_dbm)
 {
     wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);    

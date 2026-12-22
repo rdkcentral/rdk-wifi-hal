@@ -6543,6 +6543,39 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
 #endif /* !QCOM_ATH12K_PORT */
 
     phy_index = nla_get_u32(tb[NL80211_ATTR_WIPHY]);
+
+    /*
+     * platform_get_eco_mode_fn reports the radio eco mode state.
+     * Eco mode support and behavior are platform-dependent.
+     * On some platforms, eco mode removes the interface in kernel; on others, the hardware is
+     * disabled while keeping the interface available. This section handles the hardware disable
+     * scenario.
+     */
+#if !defined(FEATURE_SINGLE_PHY) || defined(WIPHY_DUMP_CREATES_ALL_RADIOS)
+    platform_get_eco_mode_t platform_get_eco_mode_fn = get_platform_get_eco_mode_fn();
+#endif
+#ifndef FEATURE_SINGLE_PHY
+    if (platform_get_eco_mode_fn != NULL) {
+        int rdk_radio_index = get_rdk_radio_index(phy_index);
+        bool eco_mode = false;
+
+        if (rdk_radio_index < 0) {
+            wifi_hal_dbg_print("%s:%d: Unable to map rdk_radio_index for phy_index:%u\n", __func__,
+                __LINE__, phy_index);
+        } else {
+            platform_get_eco_mode_fn(rdk_radio_index, &eco_mode);
+            wifi_hal_dbg_print("%s:%d: eco mode : %d rdk_radio_index : %d phy_index : %d\n",
+                __func__, __LINE__, eco_mode, rdk_radio_index, phy_index);
+            if (eco_mode == true) {
+                wifi_hal_info_print(
+                    "%s:%d: skipping due to eco mode : %d rdk_radio_index : %d phy_index : %d\n",
+                    __func__, __LINE__, eco_mode, rdk_radio_index, phy_index);
+                return NL_SKIP;
+            }
+        }
+    }
+#endif // FEATURE_SINGLE_PHY
+
 #ifdef CONFIG_WIFI_EMULATOR
     static unsigned int interface_radio_index = 0;
     static unsigned int prev_tidx = UINT_MAX;
@@ -6576,6 +6609,20 @@ static int wiphy_dump_handler(struct nl_msg *msg, void *arg)
     for (unsigned int j = 0; (j < num_radios_mapped && g_wifi_hal.num_radios <= MAX_NUM_RADIOS); j++) {
         wifi_hal_dbg_print("%s:%d j:%u num_radios_mapped:%d g_wifi_hal.num_radios:%d rdk_radio_idx:%d\n",
             __func__, __LINE__, j, num_radios_mapped, g_wifi_hal.num_radios, rdk_radio_indices[j]);
+
+        if (platform_get_eco_mode_fn != NULL) {
+            bool eco_mode = false;
+
+            platform_get_eco_mode_fn(rdk_radio_indices[j], &eco_mode);
+            wifi_hal_dbg_print("%s:%d: eco mode : %d rdk_radio_index : %d phy_index : %d\n", __func__,
+                __LINE__, eco_mode, rdk_radio_indices[j], phy_index);
+            if (eco_mode == true) {
+                wifi_hal_info_print(
+                    "%s:%d: skipping due to eco mode : %d rdk_radio_index : %d phy_index : %d\n",
+                    __func__, __LINE__, eco_mode, rdk_radio_indices[j], phy_index);
+                continue;
+            }
+        }
 #endif
 
         bool existing_radio_found = 0;

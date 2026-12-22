@@ -523,12 +523,6 @@ int platform_set_acs_exclusion_list(wifi_radio_index_t index,char *buff)
     return 0;
 }
 
-int platform_update_radio_presence(void)
-{
-    wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);    
-    return 0;
-}
-
 int nvram_get_mgmt_frame_power_control(int vap_index, int* output_dbm)
 {
     wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);    

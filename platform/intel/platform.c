@@ -1644,11 +1644,6 @@ int platform_get_radius_key_default(char *radius_key)
     return 0;
 }
 
-int platform_update_radio_presence(void)
-{
-    return 0;
-}
-
 int nvram_get_mgmt_frame_power_control(int vap_index, int* output_dbm)
 {
     return 0;
