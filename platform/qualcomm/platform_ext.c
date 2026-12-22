@@ -1861,6 +1861,55 @@ static void process_event_to_onewifi(const char *ifname,
     }
 }
 
+static bool g_cac_active[MAX_NUM_RADIOS];
+
+static void qca_set_cac_state(const char *ifname, bool active)
+{
+    radio_interface_mapping_t radio_map_t[MAX_NUM_RADIOS];
+
+    get_radio_interface_info_map(radio_map_t);
+    for (int i = 0; i < MAX_NUM_RADIOS; i++) {
+        if (strncmp(ifname, radio_map_t[i].interface_name,
+                sizeof(radio_map_t[i].interface_name)) == 0) {
+            g_cac_active[radio_map_t[i].radio_index] = active;
+        }
+    }
+}
+
+int platform_switch_channel_in_cac(wifi_radio_info_t *radio)
+{
+    wifi_interface_info_t *interface;
+    char mode[DEFAULT_CMD_SIZE] = { 0 };
+    char cmd[DEFAULT_CMD_SIZE];
+    int ret = 0;
+
+    if (radio->rdk_radio_index >= MAX_NUM_RADIOS || !g_cac_active[radio->rdk_radio_index]) {
+        return 1;
+    }
+
+    hash_map_foreach(radio->interface_map, interface) {
+        if (interface->vap_info.vap_mode != wifi_vap_mode_ap ||
+            !interface->vap_info.u.bss_info.enabled) {
+            continue;
+        }
+
+        qca_getRadioMode(radio->rdk_radio_index, &radio->oper_param, mode);
+        wifi_hal_info_print("%s:%d: radio %d in CAC, set channel %u mode %s on %s\n", __func__,
+            __LINE__, radio->rdk_radio_index, radio->oper_param.channel, mode, interface->name);
+
+        ret |= nl80211_interface_enable(interface->name, false);
+        snprintf(cmd, sizeof(cmd), "cfg80211tool %s mode %s", interface->name, mode);
+        ret |= system(cmd);
+        snprintf(cmd, sizeof(cmd), "iwconfig %s channel %u", interface->name,
+            radio->oper_param.channel);
+        ret |= system(cmd);
+        ret |= nl80211_interface_enable(interface->name, true);
+        return ret ? -1 : 0;
+    }
+
+    return 1;
+}
+
 static void parse_iwcustom_buffer(const void *buf, unsigned int len)
 {
     const struct nlmsghdr *hdr;
@@ -1904,13 +1953,17 @@ static void parse_iwcustom_buffer(const void *buf, unsigned int len)
                     iwp = data - IW_EV_POINT_OFF;
                     data += IW_EV_POINT_LEN - IW_EV_POINT_OFF;
                     switch (iwp->flags) {
-                    case IEEE80211_EV_PRECAC_STARTED:
                     case IEEE80211_EV_CAC_STARTED:
+                        qca_set_cac_state(ifname, true);
+                        /* fall through */
+                    case IEEE80211_EV_PRECAC_STARTED:
                         radio_channel_param.sub_event = WIFI_EVENT_RADAR_CAC_STARTED;
                         process_event_to_onewifi(ifname, radio_channel_param, data, iwp->length);
                         break;
-                    case IEEE80211_EV_PRECAC_COMPLETED:
                     case IEEE80211_EV_CAC_COMPLETED:
+                        qca_set_cac_state(ifname, false);
+                        /* fall through */
+                    case IEEE80211_EV_PRECAC_COMPLETED:
                         radio_channel_param.sub_event = WIFI_EVENT_RADAR_CAC_FINISHED;
                         process_event_to_onewifi(ifname, radio_channel_param, data, iwp->length);
                         break;
@@ -1919,6 +1972,7 @@ static void parse_iwcustom_buffer(const void *buf, unsigned int len)
                         process_event_to_onewifi(ifname, radio_channel_param, data, iwp->length);
                         break;
                     case IEEE80211_EV_RADAR_DETECTED:
+                        qca_set_cac_state(ifname, false);
                         radio_channel_param.sub_event = WIFI_EVENT_RADAR_DETECTED;
                         process_event_to_onewifi(ifname, radio_channel_param, data, iwp->length);
                         break;

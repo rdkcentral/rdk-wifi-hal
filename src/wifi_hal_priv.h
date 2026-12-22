@@ -1442,6 +1442,7 @@ extern int platform_set_neighbor_report(uint apIndex, uint add, mac_address_t ma
 extern int platform_get_radio_phytemperature(wifi_radio_index_t index, wifi_radioTemperature_t *radioPhyTemperature);
 extern int platform_set_offload_mode(void* priv, uint offload_mode);
 extern int platform_get_radio_caps(wifi_radio_index_t index);
+int platform_switch_channel_in_cac(wifi_radio_info_t *radio);
 
 #ifdef CMXB7_PORT
 extern int platform_get_vap_measurements(void *priv, struct intel_vendor_vap_info *vap_info);
