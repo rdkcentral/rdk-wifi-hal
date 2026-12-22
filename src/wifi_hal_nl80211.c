@@ -9530,14 +9530,14 @@ int nl80211_update_wiphy(wifi_radio_info_t *radio)
                     hostapd_config_clear_wpa_psk(&interface->u.ap.hapd.conf->ssid.wpa_psk);
 
                 pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
-#ifdef QCOM_ATH12K_PORT
+#if defined(QCOM_ATH12K_PORT) || (HOSTAPD_VERSION >= 211 && defined(CONFIG_GENERIC_MLO))
                 /* Disabling interface causes all links to go down */
                 if (!wifi_hal_is_mld_enabled(interface)) {
                     nl80211_interface_enable(wifi_hal_get_interface_name(interface), false);
                 }
-#else /* !QCOM_ATH12K_PORT */
+#else
                 nl80211_interface_enable(wifi_hal_get_interface_name(interface), false);
-#endif /* QCOM_ATH12K_PORT */
+#endif /* HOSTAPD_VERSION >= 211 && CONFIG_GENERIC_MLO */
         }
         interface = hash_map_get_next(radio->interface_map, interface);
     }
@@ -12599,6 +12599,28 @@ int nl80211_connect_sta(wifi_interface_info_t *interface)
     return -1;
 }
 
+static UINT wifi_hal_nl80211_to_channel_width(int width)
+{
+    switch (width) {
+    case NL80211_CHAN_WIDTH_20:
+        return WIFI_CHANNELBANDWIDTH_20MHZ;
+    case NL80211_CHAN_WIDTH_40:
+        return WIFI_CHANNELBANDWIDTH_40MHZ;
+    case NL80211_CHAN_WIDTH_80:
+        return WIFI_CHANNELBANDWIDTH_80MHZ;
+    case NL80211_CHAN_WIDTH_160:
+        return WIFI_CHANNELBANDWIDTH_160MHZ;
+#ifdef CONFIG_IEEE80211BE
+    case NL80211_CHAN_WIDTH_320:
+        return WIFI_CHANNELBANDWIDTH_320MHZ;
+#endif /* CONFIG_IEEE80211BE */
+    case NL80211_CHAN_WIDTH_80P80:
+        return WIFI_CHANNELBANDWIDTH_80_80MHZ;
+    default:
+        return 0;
+    }
+}
+
 static int conn_get_interface_handler(struct nl_msg *msg, void *arg)
 {
     wifi_interface_info_t *interface  = (wifi_interface_info_t*)arg;
@@ -12609,12 +12631,11 @@ static int conn_get_interface_handler(struct nl_msg *msg, void *arg)
     wifi_vap_info_t *vap;
     int bw = NL80211_CHAN_WIDTH_20_NOHT;
     wifi_device_callbacks_t *callbacks;
-    wifi_station_stats_t sta;
+    wifi_station_stats_t sta = { 0 };
     wifi_radio_info_t *radio =  NULL;
     wifi_radio_operationParam_t *radio_param = NULL;
     int op_class = 0;
-    u8 channel;
-
+    u8 channel = 0;
 
     gnlh = nlmsg_data(nlmsg_hdr(msg));
     nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0), genlmsg_attrlen(gnlh, 0), NULL);
@@ -12642,9 +12663,7 @@ static int conn_get_interface_handler(struct nl_msg *msg, void *arg)
             if (nla_parse_nested(ltb, NL80211_ATTR_MAX, link, NULL) < 0)
                 continue;
 
-            if (!ltb[NL80211_ATTR_MLO_LINK_ID] ||
-                !ltb[NL80211_ATTR_WIPHY_FREQ] ||
-                !ltb[NL80211_ATTR_CHANNEL_WIDTH]) {
+            if (!ltb[NL80211_ATTR_MLO_LINK_ID]) {
                 wifi_hal_error_print("%s:%d: Missing link data\n", __func__, __LINE__);
                 return NL_SKIP;
             }
@@ -12655,6 +12674,11 @@ static int conn_get_interface_handler(struct nl_msg *msg, void *arg)
                 wifi_hal_dbg_print("%s:%d: Link %u is not assoc link (%u)\n", __func__, __LINE__,
                                    link_id, interface->mlo_params.assoc_link_id);
                 continue;
+            }
+
+            if (!ltb[NL80211_ATTR_WIPHY_FREQ] || !ltb[NL80211_ATTR_CHANNEL_WIDTH]) {
+                wifi_hal_error_print("%s:%d: Missing link data\n", __func__, __LINE__);
+                return NL_SKIP;
             }
 
             ieee80211_freq_to_chan(nla_get_u32(ltb[NL80211_ATTR_WIPHY_FREQ]), &channel);
@@ -12673,30 +12697,7 @@ static int conn_get_interface_handler(struct nl_msg *msg, void *arg)
     }
 #endif /* CONFIG_GENERIC_MLO & CONFIG_IEEE80211BE */
 
-    switch (bw) {
-    case NL80211_CHAN_WIDTH_20:
-        channel_width = WIFI_CHANNELBANDWIDTH_20MHZ;
-        break;
-    case NL80211_CHAN_WIDTH_40:
-        channel_width = WIFI_CHANNELBANDWIDTH_40MHZ;
-        break;
-    case NL80211_CHAN_WIDTH_80:
-        channel_width = WIFI_CHANNELBANDWIDTH_80MHZ;
-        break;
-    case NL80211_CHAN_WIDTH_160:
-        channel_width = WIFI_CHANNELBANDWIDTH_160MHZ;
-        break;
-#ifdef CONFIG_IEEE80211BE
-    case NL80211_CHAN_WIDTH_320:
-        channel_width = WIFI_CHANNELBANDWIDTH_320MHZ;
-        break;
-#endif /* CONFIG_IEEE80211BE */
-    case NL80211_CHAN_WIDTH_80P80:
-        channel_width = WIFI_CHANNELBANDWIDTH_80_80MHZ;
-        break;
-    default:
-        break;
-    }
+    channel_width = wifi_hal_nl80211_to_channel_width(bw);
 
     radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
     if (radio == NULL) {
@@ -12727,6 +12728,137 @@ static int conn_get_interface_handler(struct nl_msg *msg, void *arg)
     sta.vap_index = vap->vap_index;
 #endif
     sta.connect_status = wifi_connection_status_connected;
+
+#if defined(BANANA_PI_PORT) && defined(CONFIG_GENERIC_MLO) && defined(CONFIG_IEEE80211BE)
+    if (interface->mlo_params.valid_links > 0 && interface->mlo_params.assoc_link_id >= 0 &&
+        interface->mlo_params.assoc_link_id < MAX_NUM_MLD_LINKS && tb[NL80211_ATTR_MLO_LINKS]) {
+        unsigned int link_id;
+        unsigned char *bsta_mld_addr = wifi_hal_get_mld_mac_address(interface);
+
+        if (bsta_mld_addr == NULL || is_zero_ether_addr(bsta_mld_addr)) {
+            bsta_mld_addr = vap->u.sta_info.mac;
+        }
+        if (!is_zero_ether_addr(bsta_mld_addr) &&
+            !is_zero_ether_addr(interface->mlo_params.mld_addr)) {
+            sta.mld_info.common_info.mld_enable = true;
+            sta.mld_info.common_info.mld_link_id =
+                (unsigned int)interface->mlo_params.assoc_link_id;
+            memcpy(sta.mld_info.common_info.mld_addr, bsta_mld_addr, sizeof(mac_address_t));
+            memcpy(sta.mld_info.local_addr, bsta_mld_addr, sizeof(mac_address_t));
+            memcpy(sta.mld_info.peer_addr, interface->mlo_params.mld_addr, sizeof(mac_address_t));
+        }
+
+        int rem;
+
+        if (sta.mld_info.common_info.mld_enable) {
+            for (link_id = 0; link_id < MAX_NUM_MLD_LINKS; link_id++) {
+                struct nlattr *link_attr;
+                struct nlattr *active_link_attrs[NL80211_ATTR_MAX + 1] = { 0 };
+                wifi_mld_link_info_t *link_info;
+                wifi_radio_info_t *link_radio = NULL;
+                wifi_radio_operationParam_t link_radio_param;
+                unsigned int freq;
+                unsigned char link_channel = 0;
+                unsigned int link_width = 0;
+                bool is_active = false;
+
+                if (!(interface->mlo_params.valid_links & BIT(link_id))) {
+                    continue;
+                }
+
+                nla_for_each_nested(link_attr, tb[NL80211_ATTR_MLO_LINKS], rem) {
+                    struct nlattr *ltb[NL80211_ATTR_MAX + 1] = { 0 };
+                    if (nla_parse_nested(ltb, NL80211_ATTR_MAX, link_attr, NULL) < 0 ||
+                        !ltb[NL80211_ATTR_MLO_LINK_ID] ||
+                        nla_len(ltb[NL80211_ATTR_MLO_LINK_ID]) != sizeof(u8) ||
+                        nla_get_u8(ltb[NL80211_ATTR_MLO_LINK_ID]) != link_id) {
+                        continue;
+                    }
+                    memcpy(active_link_attrs, ltb, sizeof(active_link_attrs));
+                    is_active = ltb[NL80211_ATTR_MLO_LINK_DISABLED] == NULL &&
+                        ltb[NL80211_ATTR_WIPHY_FREQ] &&
+                        nla_len(ltb[NL80211_ATTR_WIPHY_FREQ]) == sizeof(u32) &&
+                        ltb[NL80211_ATTR_CHANNEL_WIDTH] &&
+                        nla_len(ltb[NL80211_ATTR_CHANNEL_WIDTH]) == sizeof(u32);
+                    break;
+                }
+
+                if (!active_link_attrs[NL80211_ATTR_MLO_LINK_ID]) {
+                    continue;
+                }
+
+                freq = interface->mlo_params.mld_links[link_id].freq > 0 ?
+                    (unsigned int)interface->mlo_params.mld_links[link_id].freq :
+                    0;
+                if (is_active && active_link_attrs[NL80211_ATTR_WIPHY_FREQ] &&
+                    nla_len(active_link_attrs[NL80211_ATTR_WIPHY_FREQ]) == sizeof(u32)) {
+                    freq = nla_get_u32(active_link_attrs[NL80211_ATTR_WIPHY_FREQ]);
+                }
+                if (freq == 0 ||
+                    is_zero_ether_addr(interface->mlo_params.mld_links[link_id].bssid)) {
+                    continue;
+                }
+
+                for (unsigned int i = 0; i < g_wifi_hal.num_radios; i++) {
+                    if (is_chan_freq_supported_on_radio(&g_wifi_hal.radio_info[i], freq)) {
+                        link_radio = &g_wifi_hal.radio_info[i];
+                        break;
+                    }
+                }
+                if (link_radio == NULL) {
+                    wifi_hal_error_print("%s:%d: no radio found for MLO link:%u freq:%u\n",
+                        __func__, __LINE__, link_id, freq);
+                    continue;
+                }
+
+                if (sta.mld_info.num_links >= MAX_NUM_RADIOS) {
+                    wifi_hal_error_print("%s:%d: MLO link count exceeds HAL capacity\n", __func__,
+                        __LINE__);
+                    break;
+                }
+
+                link_info = &sta.mld_info.links[sta.mld_info.num_links];
+                link_info->radio_index = link_radio->rdk_radio_index;
+                link_info->link_id = link_id;
+                link_info->is_assoc_link = link_id ==
+                    (unsigned int)interface->mlo_params.assoc_link_id;
+                link_info->is_active = is_active;
+                memcpy(link_info->ap_link_addr, interface->mlo_params.mld_links[link_id].bssid,
+                    sizeof(mac_address_t));
+
+                if (active_link_attrs[NL80211_ATTR_MAC] &&
+                    nla_len(active_link_attrs[NL80211_ATTR_MAC]) == ETH_ALEN &&
+                    !is_zero_ether_addr(nla_data(active_link_attrs[NL80211_ATTR_MAC]))) {
+                    memcpy(link_info->sta_link_addr, nla_data(active_link_attrs[NL80211_ATTR_MAC]),
+                        sizeof(mac_address_t));
+                }
+
+                if (ieee80211_freq_to_chan(freq, &link_channel) != NUM_HOSTAPD_MODES) {
+                    link_info->channel = link_channel;
+                }
+
+                if (is_active && active_link_attrs[NL80211_ATTR_CHANNEL_WIDTH] &&
+                    nla_len(active_link_attrs[NL80211_ATTR_CHANNEL_WIDTH]) == sizeof(u32)) {
+                    link_width = wifi_hal_nl80211_to_channel_width(
+                        nla_get_u32(active_link_attrs[NL80211_ATTR_CHANNEL_WIDTH]));
+                    link_info->channelWidth = link_width;
+                }
+
+                if (link_width != 0) {
+                    link_radio_param = link_radio->oper_param;
+                    link_radio_param.channel = link_info->channel;
+                    link_radio_param.channelWidth = link_width;
+                    int link_op_class = get_op_class_from_radio_params(&link_radio_param);
+                    if (link_op_class > 0) {
+                        link_info->op_class = (unsigned int)link_op_class;
+                    }
+                }
+
+                sta.mld_info.num_links++;
+            }
+        }
+    }
+#endif /* BANANA_PI_PORT && CONFIG_GENERIC_MLO && CONFIG_IEEE80211BE */
 
     callbacks = get_hal_device_callbacks();
 
