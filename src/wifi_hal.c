@@ -401,7 +401,8 @@ INT wifi_hal_setApWpsPin(INT ap_index, char *wps_pin)
     return (wifi_hal_nl80211_wps_pin(ap_index, wps_pin));
 }
 
-#if defined(BANANA_PI_PORT) && (HOSTAPD_VERSION >= 211) && defined(UWM_EXT_WPS_SUPPORT) && !defined(CONFIG_WIFI_EMULATOR_EXT_AGENT)
+#if defined(BANANA_PI_PORT) && (HOSTAPD_VERSION >= 211) && defined(UWM_EXT_WPS_SUPPORT) && \
+    !defined(CONFIG_WIFI_EMULATOR_EXT_AGENT)
 /* AP (hostapd) and station (wpa_supplicant) contexts both report through
  * wpa_supplicant_event. wpa_s.radio is set only on a station set up for WPS. */
 static void wifi_hal_wpa_event(void *ctx, enum wpa_event_type event, union wpa_event_data *data)
@@ -418,7 +419,8 @@ static void wifi_hal_wpa_event(void *ctx, enum wpa_event_type event, union wpa_e
         interface = hash_map_get_first(radio->interface_map);
         while (interface != NULL) {
             if (ctx == &interface->wpa_s && interface->wpa_s.radio != NULL) {
-                wifi_hal_dbg_print("%s:%d: event %d on %s routed to supplicant_event\n", __func__, __LINE__, event, interface->name);
+                wifi_hal_dbg_print("%s:%d: event %d on %s routed to supplicant_event\n", __func__,
+                    __LINE__, event, interface->name);
                 supplicant_event(ctx, event, data);
                 return;
             }
@@ -717,13 +719,16 @@ INT wifi_hal_wps_event(wifi_wps_event_t data)
     wifi_vap_info_t *vap;
     wifi_wps_sta_event_callback_t callback;
 
-    wifi_hal_dbg_print("%s:%d: WPS event:%d for vap_index:%d\n", __func__, __LINE__, data.event, data.vap_index);
+    wifi_hal_dbg_print("%s:%d: WPS event:%d for vap_index:%d\n", __func__, __LINE__, data.event,
+        data.vap_index);
 
-    if (data.event == WPS_EV_FAIL || data.event == WPS_EV_PWD_AUTH_FAIL || data.event == WPS_EV_PBC_OVERLAP || data.event == WPS_EV_PBC_TIMEOUT ||
+    if (data.event == WPS_EV_FAIL || data.event == WPS_EV_PWD_AUTH_FAIL ||
+        data.event == WPS_EV_PBC_OVERLAP || data.event == WPS_EV_PBC_TIMEOUT ||
         data.event == WPS_EV_PBC_DISABLE) {
         interface = get_interface_by_vap_index(data.vap_index);
         if (interface == NULL) {
-            wifi_hal_error_print("%s:%d: Interface not found for vap_index %d\n", __func__, __LINE__, data.vap_index);
+            wifi_hal_error_print("%s:%d: Interface not found for vap_index %d\n", __func__,
+                __LINE__, data.vap_index);
             return RETURN_ERR;
         }
 
@@ -737,7 +742,8 @@ INT wifi_hal_wps_event(wifi_wps_event_t data)
     if (data.event == WPS_EV_SUCCESS) {
         interface = get_interface_by_vap_index(data.vap_index);
         if (interface == NULL) {
-            wifi_hal_error_print("%s:%d: Interface not found for vap_index %d\n", __func__, __LINE__, data.vap_index);
+            wifi_hal_error_print("%s:%d: Interface not found for vap_index %d\n", __func__,
+                __LINE__, data.vap_index);
             return RETURN_ERR;
         }
 
@@ -770,15 +776,18 @@ INT wifi_hal_wps_event(wifi_wps_event_t data)
 
                 // Set valid_bh_credentials to 1
                 vap->u.sta_info.valid_bh_credentials = TRUE;
-                wifi_hal_info_print("%s:%d: Set valid_bh_credentials=1 for vap_index %d\n", __func__, __LINE__, vap->vap_index);
+                wifi_hal_info_print("%s:%d: Set valid_bh_credentials=1 for vap_index %d\n",
+                    __func__, __LINE__, vap->vap_index);
             } else {
-                wifi_hal_error_print("%s:%d: current_ssid is NULL, cannot save credentials\n", __func__, __LINE__);
+                wifi_hal_error_print("%s:%d: current_ssid is NULL, cannot save credentials\n",
+                    __func__, __LINE__);
             }
 
             // Call platform_wps_event function - to update credentials in file
             platform_wps_event_t platform_wps_event_fn;
             if ((platform_wps_event_fn = get_platform_wps_event_fn()) != NULL) {
-                wifi_hal_dbg_print("%s:%d: platform wps event callback triggered\n", __func__, __LINE__);
+                wifi_hal_dbg_print("%s:%d: platform wps event callback triggered\n", __func__,
+                    __LINE__);
                 int platform_ret = platform_wps_event_fn(data);
                 if (platform_ret == RETURN_OK) {
                     /* The latest credentials are durable, so delayed disconnects are
@@ -803,19 +812,20 @@ INT wifi_hal_wps_event(wifi_wps_event_t data)
             // Call the registered callback from wps event
             callback = wifi_hal_get_wps_sta_event_callback();
             if (callback != NULL && data.event == WPS_EV_SUCCESS) {
-                wifi_hal_dbg_print("%s:%d: Calling registered WPS STA event callback\n", __func__, __LINE__);
+                wifi_hal_dbg_print("%s:%d: Calling registered WPS STA event callback\n", __func__,
+                    __LINE__);
                 callback(data.vap_index, WIFI_WPS_STA_ONBOARD_SUCCESS);
             }
-       }
-	   return RETURN_OK;
+        }
+        return RETURN_OK;
     }
 
 #else
-     platform_wps_event_t platform_wps_event_fn;
-     if ((platform_wps_event_fn = get_platform_wps_event_fn()) != NULL) {
-         wifi_hal_dbg_print("%s:%d: platform wps event callback triggered\n", __func__, __LINE__);
-         return (platform_wps_event_fn(data));
-     }
+    platform_wps_event_t platform_wps_event_fn;
+    if ((platform_wps_event_fn = get_platform_wps_event_fn()) != NULL) {
+        wifi_hal_dbg_print("%s:%d: platform wps event callback triggered\n", __func__, __LINE__);
+        return (platform_wps_event_fn(data));
+    }
 #endif
     return RETURN_ERR;
 
@@ -1668,7 +1678,7 @@ static int init_wps_wpa_supplicant(wifi_interface_info_t *interface)
 
     /* Set drv_priv to interface pointer so driver callbacks can access it */
     dl_list_init(&interface->wpa_s.bss);
-    dl_list_init(&interface->wpa_s.radio_list);  // Initialize radio_list for radio_add_work
+    dl_list_init(&interface->wpa_s.radio_list); // Initialize radio_list for radio_add_work
     dl_list_init(&interface->wpa_s.drv_signal_override); // Initialize list to prevent crashes
     interface->wpa_s.conf->ap_scan = DEFAULT_AP_SCAN;  // DEFAULT_AP_SCAN = 1 (normal scan mode)
 

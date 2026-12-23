@@ -287,12 +287,14 @@ int platform_wps_event(wifi_wps_event_t data)
     cJSON *item = NULL;
     char *json_string = NULL;
 
-    wifi_hal_dbg_print("%s:%d: Writing WPS credentials to JSON file for vap_index:%d\n", __func__, __LINE__, data.vap_index);
+    wifi_hal_dbg_print("%s:%d: Writing WPS credentials to JSON file for vap_index:%d\n", __func__,
+        __LINE__, data.vap_index);
 
     /* This function is only called for WPS_EV_SUCCESS events (checked in wifi_hal_wps_event) */
     interface = get_interface_by_vap_index(data.vap_index);
     if (interface == NULL) {
-        wifi_hal_error_print("%s:%d: Interface not found for vap_index %d\n", __func__, __LINE__, data.vap_index);
+        wifi_hal_error_print("%s:%d: Interface not found for vap_index %d\n", __func__, __LINE__,
+            data.vap_index);
         return -1;
     }
 
@@ -328,7 +330,8 @@ int platform_wps_event(wifi_wps_event_t data)
     json = json_open_file(EM_CFG_FILE);
     if (json == NULL) {
         /* File doesn't exist or is invalid, create new JSON object */
-        wifi_hal_dbg_print("%s:%d: Creating new JSON object (file doesn't exist or is invalid)\n", __func__, __LINE__);
+        wifi_hal_dbg_print("%s:%d: Creating new JSON object (file doesn't exist or is invalid)\n",
+            __func__, __LINE__);
         json = cJSON_CreateObject();
         if (json == NULL) {
             wifi_hal_error_print("%s:%d: Failed to create JSON object\n", __func__, __LINE__);
@@ -362,7 +365,8 @@ int platform_wps_event(wifi_wps_event_t data)
 
     fp = fopen(EM_CFG_FILE, "w");
     if (fp == NULL) {
-        wifi_hal_error_print("%s:%d: Failed to open %s for writing (err=%d, msg=%s)\n", __func__, __LINE__, EM_CFG_FILE, errno, strerror(errno));
+        wifi_hal_error_print("%s:%d: Failed to open %s for writing (err=%d, msg=%s)\n", __func__,
+            __LINE__, EM_CFG_FILE, errno, strerror(errno));
         free(json_string);
         cJSON_Delete(json);
         return -1;
@@ -373,7 +377,8 @@ int platform_wps_event(wifi_wps_event_t data)
         write_failed = 1;
     }
     if (write_failed) {
-        wifi_hal_error_print("%s:%d: Failed to write %s (err=%d, msg=%s)\n", __func__, __LINE__, EM_CFG_FILE, errno, strerror(errno));
+        wifi_hal_error_print("%s:%d: Failed to write %s (err=%d, msg=%s)\n", __func__, __LINE__,
+            EM_CFG_FILE, errno, strerror(errno));
         free(json_string);
         cJSON_Delete(json);
         return -1;
@@ -382,9 +387,10 @@ int platform_wps_event(wifi_wps_event_t data)
     free(json_string);
     cJSON_Delete(json);
 
-    wifi_hal_info_print("%s:%d: Updated backhaul credentials in %s: SSID=%s\n", __func__, __LINE__, EM_CFG_FILE, backhaul_ssid);
+    wifi_hal_info_print("%s:%d: Updated backhaul credentials in %s: SSID=%s\n", __func__, __LINE__,
+        EM_CFG_FILE, backhaul_ssid);
 #else
-    wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);
+    wifi_hal_dbg_print("%s:%d \n", __func__, __LINE__);
 #endif
     return 0;
 }
