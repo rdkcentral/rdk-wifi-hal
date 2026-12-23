@@ -149,8 +149,13 @@ static wifi_interface_name_idex_map_t static_interface_index_map[] = {
 #endif /* QCOM_ATH12K_PORT */
 
 #if defined(_MERCURY_PRODUCT_REQ_) // for Qualcomm based platforms
+#if defined(CONFIG_MLO)
+    { 1, 0,  "home-ap-24",   "mld0", "br-home",  100,   0,  "private_ssid_2g" },
+    { 2, 1,  "home-ap-50",   "mld0", "br-home",  100,   1,  "private_ssid_5g" },
+#else
     { 1, 0,  "home-ap-24",   "", "br-home",  100,   0,  "private_ssid_2g" },
     { 2, 1,  "home-ap-50",   "", "br-home",  100,   1,  "private_ssid_5g" },
+#endif /* CONFIG_MLO */
     { 1, 0,  "svc-e-ap-24",  "", "br-home",  101,   2,  "iot_ssid_2g"},
     { 2, 1,  "svc-e-ap-50",  "", "br-home",  101,   3,  "iot_ssid_5g"},
     { 1, 0,  "bhaul-ap-24",  "", "",           0,  12,  "mesh_backhaul_2g" },
@@ -519,7 +524,6 @@ const wifi_driver_info_t  driver_info = {
     platform_get_aid,
     platform_free_aid,
     platform_sync_done,
-    platform_update_radio_presence,
     platform_set_txpower,
     platform_set_offload_mode,
     platform_get_acl_num,
@@ -532,6 +536,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
     NULL,
 #endif
 
@@ -555,7 +561,6 @@ const wifi_driver_info_t  driver_info = {
     platform_get_aid,
     platform_free_aid,
     platform_sync_done,
-    platform_update_radio_presence,
     platform_set_txpower,
     platform_set_offload_mode,
     platform_get_acl_num,
@@ -568,6 +573,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
     NULL,
 #endif
 
@@ -591,7 +598,6 @@ const wifi_driver_info_t  driver_info = {
     platform_get_aid,
     platform_free_aid,
     platform_sync_done,
-    platform_update_radio_presence,
     platform_set_txpower,
     platform_set_offload_mode,
     platform_get_acl_num,
@@ -604,6 +610,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
     NULL,
 #endif
 
@@ -627,7 +635,6 @@ const wifi_driver_info_t  driver_info = {
     platform_get_aid,
     platform_free_aid,
     platform_sync_done,
-    platform_update_radio_presence,
     platform_set_txpower,
     platform_set_offload_mode,
     platform_get_acl_num,
@@ -640,6 +647,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
     NULL,
 #endif /* QCOM_ATH12K_PORT */
 
@@ -663,7 +672,6 @@ const wifi_driver_info_t  driver_info = {
     platform_get_aid,
     platform_free_aid,
     platform_sync_done,
-    platform_update_radio_presence,
     platform_set_txpower,
     platform_set_offload_mode,
     platform_get_acl_num,
@@ -676,6 +684,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
     NULL,
 #endif
 
@@ -699,7 +709,6 @@ const wifi_driver_info_t  driver_info = {
     platform_get_aid,
     platform_free_aid,
     platform_sync_done,
-    platform_update_radio_presence,
     platform_set_txpower,
     platform_set_offload_mode,
     platform_get_acl_num,
@@ -712,6 +721,12 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+#if defined (CONFIG_IEEE80211BE) && defined(CONFIG_MLO)
+    platform_get_mld_address_default,
+#else
+    NULL,
+#endif
     NULL,
 #endif 
 
@@ -735,7 +750,6 @@ const wifi_driver_info_t  driver_info = {
     platform_get_aid,
     platform_free_aid,
     platform_sync_done,
-    platform_update_radio_presence,
     platform_set_txpower,
     platform_set_offload_mode,
     platform_get_acl_num,
@@ -749,6 +763,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_reg_domain,
     platform_set_beacon_prot,
     platform_set_repurposed_bss_profile,
+    NULL,
+    NULL,
 #endif
 
 
@@ -772,7 +788,6 @@ const wifi_driver_info_t  driver_info = {
     platform_get_aid,
     platform_free_aid,
     platform_sync_done,
-    platform_update_radio_presence,
     platform_set_txpower,
     platform_set_offload_mode,
     platform_get_acl_num,
@@ -785,6 +800,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
     NULL,
 #endif
 
@@ -813,7 +830,6 @@ const wifi_driver_info_t  driver_info = {
     platform_get_aid,
     platform_free_aid,
     platform_sync_done,
-    platform_update_radio_presence,
     platform_set_txpower,
     platform_set_offload_mode,
     platform_get_acl_num,
@@ -827,6 +843,12 @@ const wifi_driver_info_t  driver_info = {
     platform_get_reg_domain,
     platform_set_beacon_prot,
     platform_set_repurposed_bss_profile,
+#ifdef CONFIG_IEEE80211BE
+    platform_get_mld_address_default,
+#else
+    NULL,
+#endif
+    NULL,
 #endif
 
 #ifdef SCXER10_PORT // for Broadcom based platforms
@@ -849,7 +871,6 @@ const wifi_driver_info_t  driver_info = {
     platform_get_aid,
     platform_free_aid,
     platform_sync_done,
-    platform_update_radio_presence,
     platform_set_txpower,
     platform_set_offload_mode,
     platform_get_acl_num,
@@ -863,6 +884,12 @@ const wifi_driver_info_t  driver_info = {
     platform_get_reg_domain,
     platform_set_beacon_prot,
     platform_set_repurposed_bss_profile,
+#ifdef CONFIG_IEEE80211BE
+    platform_get_mld_address_default,
+#else
+    NULL,
+#endif
+    NULL,
 #endif
 
 #ifdef SCXF10_PORT // for Broadcom based platforms
@@ -885,7 +912,6 @@ const wifi_driver_info_t  driver_info = {
     platform_get_aid,
     platform_free_aid,
     platform_sync_done,
-    platform_update_radio_presence,
     platform_set_txpower,
     platform_set_offload_mode,
     platform_get_acl_num,
@@ -899,6 +925,12 @@ const wifi_driver_info_t  driver_info = {
     platform_get_reg_domain,
     platform_set_beacon_prot,
     platform_set_repurposed_bss_profile,
+#ifdef CONFIG_IEEE80211BE
+    platform_get_mld_address_default,
+#else
+    NULL,
+#endif
+    NULL,
 #endif
 
 #ifdef XER2_PORT // For XER2 Broadcom Platform
@@ -921,7 +953,6 @@ const wifi_driver_info_t  driver_info = {
     platform_get_aid,
     platform_free_aid,
     platform_sync_done,
-    platform_update_radio_presence,
     platform_set_txpower,
     platform_set_offload_mode,
     platform_get_acl_num,
@@ -935,6 +966,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_reg_domain,
     platform_set_beacon_prot,
     platform_set_repurposed_bss_profile,
+    NULL,
+    platform_get_eco_mode,
 #endif
 
 #ifdef CMXB7_PORT
@@ -957,7 +990,6 @@ const wifi_driver_info_t  driver_info = {
     platform_get_aid,
     platform_free_aid,
     platform_sync_done,
-    platform_update_radio_presence,
     platform_set_txpower,
     platform_set_offload_mode,
     platform_get_acl_num,
@@ -970,6 +1002,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
     NULL,
 #endif
 
@@ -993,7 +1027,6 @@ const wifi_driver_info_t  driver_info = {
     platform_get_aid,
     platform_free_aid,
     platform_sync_done,
-    platform_update_radio_presence,
     platform_set_txpower,
     platform_set_offload_mode,
     platform_get_acl_num,
@@ -1006,6 +1039,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
     NULL,
 #endif
 
@@ -1029,7 +1064,6 @@ const wifi_driver_info_t  driver_info = {
     platform_get_aid,
     platform_free_aid,
     platform_sync_done,
-    platform_update_radio_presence,
     platform_set_txpower,
     platform_set_offload_mode,
     platform_get_acl_num,
@@ -1042,6 +1076,8 @@ const wifi_driver_info_t  driver_info = {
     platform_get_radio_caps,
     platform_get_reg_domain,
     platform_set_beacon_prot,
+    NULL,
+    NULL,
     NULL,
 #endif
 #ifdef RDKB_ONE_WIFI_PROD // for Broadcom based platforms
@@ -1064,7 +1100,6 @@ const wifi_driver_info_t  driver_info = {
     platform_get_aid,
     platform_free_aid,
     platform_sync_done,
-    platform_update_radio_presence,
     platform_set_txpower,
     platform_set_offload_mode,
     platform_get_acl_num,
@@ -1078,8 +1113,9 @@ const wifi_driver_info_t  driver_info = {
     platform_get_reg_domain,
     platform_set_beacon_prot,
     NULL,
+    NULL,
+    NULL,
 #endif
-    
 };
 
 static struct wifiCountryEnumStrMap wifi_country_map[] =
@@ -4728,11 +4764,6 @@ platform_sync_done_t get_platform_sync_done_fn()
     return driver_info.platform_sync_done_fn;
 }
 
-platform_update_radio_presence_t get_platform_update_radio_presence_fn()
-{
-    return driver_info.platform_update_radio_presence_fn;
-}
-
 platform_set_txpower_t get_platform_set_txpower_fn()
 {
     return driver_info.platform_set_txpower_fn;
@@ -4796,6 +4827,18 @@ platform_set_repurposed_bss_profile_t get_platform_set_repurposed_bss_profile_fn
 {
     return driver_info.platform_set_repurposed_bss_profile_fn;
 }
+
+platform_get_eco_mode_t get_platform_get_eco_mode_fn()
+{
+    return driver_info.platform_get_eco_mode_fn;
+}
+
+#ifdef CONFIG_IEEE80211BE
+platform_mld_address_default_t get_platform_mld_address_default_fn()
+{
+    return driver_info.platform_mld_address_default_fn;
+}
+#endif /* CONFIG_IEEE80211BE */
 
 bool lsmod_by_name(const char *name)
 {

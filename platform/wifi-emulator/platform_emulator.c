@@ -248,12 +248,6 @@ int platform_get_channel_bandwidth(wifi_radio_index_t index,  wifi_channelBandwi
     return 0;
 }
 
-int platform_update_radio_presence(void)
-{
-    wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);    
-    return 0;
-}
-
 int nvram_get_mgmt_frame_power_control(int vap_index, int* output_dbm)
 {
     wifi_hal_dbg_print("%s:%d \n",__func__,__LINE__);    
@@ -392,6 +386,13 @@ void platform_set_repurposed_bss_profile(wifi_interface_info_t *interface,
     const wifi_vap_info_t *vap)
 {
 }
+
+#ifdef CONFIG_IEEE80211BE
+int platform_get_mld_address_default(UINT vap_index, mac_address_t out_addr)
+{
+    return RETURN_OK;
+}
+#endif
 
 INT wifi_getApDeviceRSSI(INT ap_index, CHAR *MAC, INT *output_RSSI)
 {

@@ -1682,7 +1682,18 @@ int update_hostap_iface(wifi_interface_info_t *interface)
     param = &radio->oper_param;
     
     iface = &interface->u.ap.iface;
+#if (defined(_MERCURY_PRODUCT_REQ_) && defined(CONFIG_MLO))
+    if (interface->u.ap.hapd.mlo_link) {
+        if (iface->interfaces == NULL) {
+            wifi_hal_error_print("%s:%d: registered MLO link %s has no interface container\n", __func__, __LINE__, interface->name);
+            return RETURN_ERR;
+        }
+    } else {
+        iface->interfaces = &radio->interfaces;
+    }
+#else
     iface->interfaces = &radio->interfaces;
+#endif
     iface->conf = &radio->iconf;
     strncpy(iface->phy, radio->name, sizeof(iface->phy) - 1);
     iface->phy[sizeof(iface->phy) - 1] = '\0';
@@ -2962,7 +2973,7 @@ static void wpa_sm_sta_set_state(void *ctx, enum wpa_states state)
     wifi_interface_info_t *interface;
     wifi_vap_info_t *vap;
     wifi_bss_info_t bss;
-    wifi_station_stats_t sta;
+    wifi_station_stats_t sta = { 0 };
     interface = (wifi_interface_info_t *)ctx;
 #if defined(CONFIG_WIFI_EMULATOR) || defined(BANANA_PI_PORT)
     interface->wpa_s.wpa_state = state;

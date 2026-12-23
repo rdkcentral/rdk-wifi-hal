@@ -154,13 +154,17 @@ static int get_chanspec_string(wifi_radio_operationParam_t *operationParam, char
 int sta_disassociated(int ap_index, char *mac, int reason);
 int sta_deauthenticated(int ap_index, char *mac, int reason);
 int sta_associated(int ap_index, wifi_associated_dev_t *associated_dev);
-#if defined(ENABLED_EDPD)
+#if defined(ENABLED_EDPD) && !defined(XER2_PORT)
 static int check_edpdctl_enabled();
 static int check_dpd_feature_enabled();
 static int enable_echo_feature_and_power_control_configs(void);
 int platform_set_ecomode_for_radio(const int wl_idx, const bool eco_pwr_down);
 int platform_set_gpio_config_for_ecomode(const int wl_idx, const bool eco_pwr_down);
-#endif // defined(ENABLED_EDPD)
+#endif // defined(ENABLED_EDPD) && !defined(XER2_PORT)
+
+#if defined(XER2_PORT) && defined(ENABLED_EDPD)
+int platform_set_gpio_config_for_ecomode_xer2(const int wl_index, const bool EcoPowerDown);
+#endif // defined(XER2_PORT) && defined (ENABLED_EDPD)
 
 #ifdef CONFIG_IEEE80211BE
 static void nvram_update_wl_mlo_config(unsigned int radio_index, int mld_link_id,
@@ -1287,13 +1291,13 @@ int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationPa
     wifi_radio_info_t *radio;
     bool is_radio_apply_required = false;
 
-#if defined(ENABLED_EDPD) && defined(MLO_ENAB)
+#if defined(ENABLED_EDPD) && defined(MLO_ENAB) && !defined(XER2_PORT)
     wifi_interface_info_t *interface;
     wifi_vap_info_t *vap;
     int nvram_changed = 0;
     wifi_mld_common_info_t *mld_conf;
     wifi_radio_info_t *radio_info;
-#endif // MLO_ENAB && ENABLED_EDPD
+#endif // MLO_ENAB && ENABLED_EDPD && !defined(XER2_PORT)
 
     radio = get_radio_by_rdk_index(index);
     if (radio == NULL) {
@@ -1301,7 +1305,7 @@ int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationPa
         return RETURN_ERR;
     }
 
-#if defined(ENABLED_EDPD)
+#if defined(ENABLED_EDPD) && !defined(XER2_PORT)
     int ret = 0;
     if (operationParam->EcoPowerDown) {
         /* Enable eco mode feature and power control configurations. */
@@ -1408,7 +1412,21 @@ int platform_set_radio_pre_init(wifi_radio_index_t index, wifi_radio_operationPa
 		}
 #endif //MLO_ENAB
     }
-#endif // defined(ENABLED_EDPD)
+#endif // defined(ENABLED_EDPD) && !defined(XER2_PORT)
+
+#if defined(XER2_PORT) && defined(ENABLED_EDPD)
+    // Set FEM GPIO according to EcoPowerDown status
+    // EcoPowerDown == true means power down the radio, set GPIO LOW
+    // EcoPowerDown == false means power up the radio, set GPIO HIGH
+
+    if (platform_set_gpio_config_for_ecomode_xer2(index, operationParam->EcoPowerDown) !=
+        RETURN_OK) {
+        wifi_hal_error_print("%s:%d Failed to set ecomode : %d for radio index : %d\n", __func__,
+            __LINE__, operationParam->EcoPowerDown, index);
+        return RETURN_ERR;
+    }
+
+#endif // defined(XER2_PORT) && defined (ENABLED_EDPD)
 
     if (radio->radio_presence == false) {
         wifi_hal_dbg_print("%s:%d Skip this radio %d. This is in sleeping mode\n", __FUNCTION__, __LINE__, index);
@@ -1944,6 +1962,21 @@ int platform_get_country_code_default(char *code)
     }
     return -1;
 }
+#ifdef CONFIG_IEEE80211BE
+int platform_get_mld_address_default(UINT vap_index, mac_address_t out_addr)
+{
+    wifi_interface_info_t *interface;
+
+    interface = get_interface_by_vap_index(vap_index);
+    if (interface == NULL) {
+        return RETURN_ERR;
+    }
+
+    memcpy(out_addr, interface->mac, sizeof(mac_address_t));
+
+    return RETURN_OK;
+}
+#endif
 
 int nvram_get_current_password(char *l_password, int vap_index)
 {
@@ -3063,36 +3096,6 @@ int platform_get_channel_bandwidth(wifi_radio_index_t index,  wifi_channelBandwi
     return 0;
 }
 
-int platform_update_radio_presence(void)
-{
-    char cmd[32] = {0};
-    unsigned int index = 0, value = 0;
-    wifi_radio_info_t *radio;
-    char buf[2] = {0};
-    FILE *fp = NULL;
-
-    wifi_hal_error_print("%s:%d: g_wifi_hal.num_radios %d\n", __func__, __LINE__, g_wifi_hal.num_radios);
-
-    for (index = 0; index < g_wifi_hal.num_radios; index++)
-    {
-       radio = get_radio_by_rdk_index(index);
-       snprintf(cmd, sizeof(cmd), "nvram kget wl%d_dpd", index);
-       if ((fp = popen(cmd, "r")) != NULL)
-       {
-           if (fgets(buf, sizeof(buf), fp) != NULL)
-           {
-               value = atoi(buf);
-               if (1 == value) {
-                   radio->radio_presence = false;
-               }
-               wifi_hal_info_print("%s:%d: Index %d edpd enable %d presence %d\n", __func__, __LINE__, index, value, radio->radio_presence);
-           }
-           pclose(fp);
-       }
-    }
-    return 0;
-}
-
 int platform_get_acl_num(int vap_index, uint *acl_count)
 {
     return 0;
@@ -3258,7 +3261,130 @@ int platform_get_radio_phytemperature(wifi_radio_index_t index,
 
 #endif // TCXB7_PORT || TCXB8_PORT || XB10_PORT || RDKB_ONE_WIFI_PROD
 
-#if defined(ENABLED_EDPD)
+/*
+ * platform_get_eco_mode determines the state of eco mode for the radio.
+ */
+int platform_get_eco_mode(unsigned int rdk_radio_index, bool *eco_mode)
+{
+#if defined(XER2_PORT) && defined(ENABLED_EDPD)
+    /*
+     *For XER2, nvram is used to store the eco mode state of the radio.if nvram value is 1 ecomode
+     * is enabled and corresponding hardware FEM is powered down even though the kernel interface is
+     * still present.
+     */
+
+    char cmd[32] = { 0 };
+    char buf[2] = { 0 };
+    FILE *fp = NULL;
+    int value = 0;
+
+    if ((rdk_radio_index < 0) || (rdk_radio_index) >= MAX_NUM_RADIOS) {
+        wifi_hal_error_print("%s:%d invalid rdk_radio_index : %d\n", __func__, __LINE__,
+            rdk_radio_index);
+        return RETURN_ERR;
+    }
+
+    snprintf(cmd, sizeof(cmd), "nvram get wl%d_eco_mode", rdk_radio_index);
+
+    if ((fp = popen(cmd, "r")) != NULL) {
+        if (fgets(buf, sizeof(buf), fp) != NULL) {
+            value = atoi(buf);
+            if (1 == value) {
+                *eco_mode = true;
+            }
+            wifi_hal_info_print("%s:%d: rdk_radio_index %d edpd enable %d presence %d\n", __func__,
+                __LINE__, rdk_radio_index, value, *eco_mode);
+        }
+        pclose(fp);
+    }
+
+    return RETURN_OK;
+#else
+    /*
+     * For platforms other than XER2 with ENABLED_EDPD, eco mode is handled differently by disabling
+     * the kernel interface; therefore, return false for eco_mode.
+     */
+    *eco_mode = false;
+    return RETURN_OK;
+#endif //defined(XER2_PORT) && defined(ENABLED_EDPD)
+}
+
+#if defined(XER2_PORT) && defined(ENABLED_EDPD)
+int platform_set_gpio_config_for_ecomode_xer2(const int wl_index, const bool EcoPowerDown)
+{
+    int rc = 0;
+    int val = 0;
+    int rollback_rc = 0;
+    bool prev_eco_mode = EcoPowerDown;
+    char ifname[32] = { 0 };
+
+    rc = platform_get_eco_mode(wl_index, &prev_eco_mode);
+    if (rc != RETURN_OK) {
+        wifi_hal_error_print("%s:%d Failed to get previous ecomode state for radio index : %d\n",
+            __func__, __LINE__, wl_index);
+        return RETURN_ERR;
+    }
+
+    rc = v_secure_system("/etc/comcast/radio_fem_gpio_ecomode.sh %d %d", wl_index, EcoPowerDown);
+    if (rc != 0) {
+        wifi_hal_error_print("%s:%d Failed to set ecomode : %d for radio index : %d via script\n",
+            __func__, __LINE__, EcoPowerDown, wl_index);
+        return RETURN_ERR;
+    }
+    snprintf(ifname, sizeof(ifname), "wl%d", wl_index);
+    if (EcoPowerDown) {
+        /* turn off the radio at the software level */
+        val = WL_RADIO_SW_DISABLE << 16 | WL_RADIO_SW_DISABLE;
+
+        wifi_hal_dbg_print("%s:%d WLC_SET_RADIO 0x%x on %s\n", __FUNCTION__, __LINE__, val, ifname);
+        if (wl_ioctl(ifname, WLC_SET_RADIO, &val, sizeof(val)) < 0) {
+            wifi_hal_error_print("%s:%d Failed to set radio setting for ifname %s to 0x%x\n",
+                __FUNCTION__, __LINE__, ifname, val);
+            goto rollback_gpio_state;
+        }
+    } else {
+        if (wl_ioctl(ifname, WLC_GET_RADIO, &val, sizeof(val)) < 0) {
+            wifi_hal_error_print("%s: Failed to get radio setting for %s\n", __FUNCTION__, ifname);
+            goto rollback_gpio_state;
+        }
+        wifi_hal_dbg_print("%s:%d WLC_GET_RADIO 0x%x on %s\n", __FUNCTION__, __LINE__, val, ifname);
+
+        /* in case not enabled, need enable "radio" first */
+        if (val & (WL_RADIO_SW_DISABLE | WL_RADIO_HW_DISABLE)) {
+            val = (WL_RADIO_SW_DISABLE | WL_RADIO_HW_DISABLE) << 16;
+            wifi_hal_dbg_print("%s:%d WLC_SET_RADIO 0x%x on %s\n", __FUNCTION__, __LINE__, val,
+                ifname);
+
+            if (wl_ioctl(ifname, WLC_SET_RADIO, &val, sizeof(val)) < 0) {
+                wifi_hal_error_print("%s:%d Failed to set radio setting for ifname %s to 0x%x\n",
+                    __FUNCTION__, __LINE__, ifname, val);
+                goto rollback_gpio_state;
+            }
+        }
+    }
+
+    return RETURN_OK;
+
+rollback_gpio_state:
+    if (prev_eco_mode != EcoPowerDown) {
+        rollback_rc = v_secure_system("/etc/comcast/radio_fem_gpio_ecomode.sh %d %d", wl_index,
+            prev_eco_mode);
+        if (rollback_rc != 0) {
+            wifi_hal_error_print("%s:%d Failed to rollback ecomode to : %d for radio index : %d "
+                                 "after ioctl failure\n",
+                __func__, __LINE__, prev_eco_mode, wl_index);
+        } else {
+            wifi_hal_info_print("%s:%d Rolled back ecomode to : %d for radio index : %d after "
+                                "ioctl failure\n",
+                __func__, __LINE__, prev_eco_mode, wl_index);
+        }
+    }
+
+    return RETURN_ERR;
+}
+#endif // defined(XER2_PORT) && defined (ENABLED_EDPD)
+
+#if defined(ENABLED_EDPD) && !defined(XER2_PORT)
 /* EDPD - WLAN Power down control support APIs. */
 #define GPIO_PIN_24G_RADIO 101
 #define GPIO_PIN_5G_RADIO 102

@@ -644,6 +644,19 @@ INT wifi_hal_get_default_wps_pin(char *pin)
     return RETURN_ERR;
 }
 
+#ifdef CONFIG_IEEE80211BE
+INT get_default_mld_address(UINT vap_index, mac_address_t out_addr)
+{
+    platform_mld_address_default_t platform_mld_address_default_fn;
+    if ((platform_mld_address_default_fn = get_platform_mld_address_default_fn()) != NULL) {
+        wifi_hal_dbg_print("%s:%d: platform mld address init\n", __func__, __LINE__);
+        return (platform_mld_address_default_fn(vap_index, out_addr));
+    }
+
+    return RETURN_ERR;
+}
+#endif /* CONFIG_IEEE80211BE */
+
 INT wifi_hal_wps_event(wifi_wps_event_t data)
 {
     platform_wps_event_t platform_wps_event_fn;
@@ -1177,6 +1190,8 @@ INT wifi_hal_connect(INT ap_index, wifi_bss_info_t *bss)
         return WIFI_HAL_INVALID_ARGUMENTS;    // RDKB-45724 - Returns -4 when the ap index is not suitable for station mode
     }
 
+    nl80211_sta_cancel_nodev_disconnect(interface);
+
     backhaul = &interface->u.sta.backhaul;
 
     if ((bss != NULL) && (memcmp(null_mac, bss->bssid, sizeof(bssid_t)) != 0)) {
@@ -1215,6 +1230,7 @@ INT wifi_hal_disconnect(INT ap_index)
 {
     wifi_interface_info_t *interface;
     wifi_vap_info_t *vap;
+    int ret;
 
     if ((interface = get_interface_by_vap_index(ap_index)) == NULL) {
         wifi_hal_error_print("%s:%d:interface for ap index:%d not found\n", __func__, __LINE__, ap_index);
@@ -1227,7 +1243,11 @@ INT wifi_hal_disconnect(INT ap_index)
         return WIFI_HAL_INVALID_ARGUMENTS;     // RDKB-45722 - Returns -4 when the ap index is not suitable for station mode
     }
 
-    if (nl80211_disconnect_sta(interface) != 0) {
+    ret = nl80211_disconnect_sta(interface);
+    if (ret != 0) {
+        if (ret == -ENODEV) {
+            nl80211_sta_schedule_nodev_disconnect(interface);
+        }
         return RETURN_ERR;
     }
 
@@ -1337,6 +1357,13 @@ int deinit_wpa_supplicant(wifi_interface_info_t *interface)
         interface->wpa_s.current_bss = NULL;
     }
 
+#ifdef HOSTAPD_211_V6
+    if (interface->wpa_s.multi_hw_info != NULL) {
+        os_free(interface->wpa_s.multi_hw_info);
+        interface->wpa_s.multi_hw_info = NULL;
+    }
+#endif
+
     memset(&interface->wpa_s, 0, sizeof(struct wpa_supplicant));
     return RETURN_OK;
 }
@@ -1381,6 +1408,18 @@ int init_wpa_supplicant(wifi_interface_info_t *interface)
     interface->wpa_s.driver = &g_wpa_supplicant_driver_nl80211_ops;
 #else
     interface->wpa_s.driver = &g_wpa_driver_nl80211_ops;
+#endif
+#ifdef HOSTAPD_211_V6
+    if (interface->wpa_s.multi_hw_info == NULL) {
+        interface->wpa_s.multi_hw_info = wifi_drv_get_multi_hw_info(interface,
+            &interface->wpa_s.num_multi_hws);
+        if (interface->wpa_s.multi_hw_info == NULL) {
+            interface->wpa_s.num_multi_hws = 0;
+        }
+        for (unsigned int i = 0; i < interface->wpa_s.num_multi_hws; i++) {
+            interface->wpa_s.vif_radio_mask |= BIT(interface->wpa_s.multi_hw_info[i].hw_idx);
+        }
+    }
 #endif
     dl_list_init(&interface->wpa_s.bss);
     dl_list_init(&interface->wpa_s.bss_tmp_disallowed);
@@ -1688,15 +1727,6 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
         }
 #endif
 
-#if defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)
-#ifdef CONFIG_MLO
-        if (platform_set_intf_mld_bonding(radio, interface) != RETURN_OK) {
-            wifi_hal_error_print("%s:%d: vap index:%d failed to create bonding\n", __func__, __LINE__,
-                vap->vap_index);
-            continue;
-        }
-#endif
-#endif
         wifi_hal_info_print("%s:%d: vap index:%d mode:%d vap_name:%s\n", __func__, __LINE__,
             vap->vap_index, vap->vap_mode, vap->vap_name);
         if (vap->vap_mode == wifi_vap_mode_ap) {
@@ -1746,7 +1776,7 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
 #endif /* QCOM_ATH12K_PORT */
         interface_name = wifi_hal_get_interface_name(interface);
 
-#ifdef CONFIG_GENERIC_MLO
+#if defined(CONFIG_GENERIC_MLO) || (defined(_MERCURY_PRODUCT_REQ_) && defined (CONFIG_MLO))
         // VAP down removes MLO links, so restrict down of interface to sta mode and NON-MLD AP
         if (vap->vap_mode == wifi_vap_mode_sta) {
 #endif
@@ -1760,7 +1790,7 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
             }
 #endif /* KERNEL_6_18 */
 
-#ifdef CONFIG_GENERIC_MLO
+#if defined(CONFIG_GENERIC_MLO) || (defined(_MERCURY_PRODUCT_REQ_) && defined (CONFIG_MLO))
         }
 #endif
 
@@ -1814,8 +1844,26 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                 wifi_hal_info_print("%s:%d: interface:%s create bridge:%s\n", __func__, __LINE__,
                     interface_name, vap->bridge_name);
 #if (defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)) && defined(CONFIG_MLO)
+#ifdef VNTXER5_PORT
                 if (radio->oper_param.variant & WIFI_80211_VARIANT_BE) {
-                    snprintf(mld_ifname, sizeof(mld_ifname), "mld%d",  vap->vap_index);
+#else
+                if ((radio->oper_param.variant & WIFI_80211_VARIANT_BE) &&
+                    wifi_hal_is_mld_enabled(interface)) {
+#endif
+                    char *mld_name = wifi_hal_get_mld_name_by_interface_name(interface->name);
+                    if (mld_name != NULL) {
+                        snprintf(mld_ifname, sizeof(mld_ifname), "%s", mld_name);
+#ifdef VNTXER5_PORT
+                    } else {
+                        snprintf(mld_ifname, sizeof(mld_ifname), "mld%d", vap->vap_index);
+#else
+                    } else {
+                        wifi_hal_error_print("%s:%d: interface:%s MLD enabled but no "
+                            "mld_interface_name configured in interface map\n",
+                            __func__, __LINE__, interface->name);
+                        continue;
+#endif
+                    }
                     if (nl80211_create_bridge(mld_ifname, vap->bridge_name) != 0) {
                         wifi_hal_error_print("%s:%d: interface:%s failed to create bridge:%s\n",
                             __func__, __LINE__, interface_name, vap->bridge_name);
@@ -1849,6 +1897,14 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                 }
             }
 
+#if defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)
+#ifdef CONFIG_MLO
+            if (platform_set_intf_mld_bonding(radio, interface) != RETURN_OK) {
+                wifi_hal_error_print("%s:%d: vap index:%d failed to create bonding\n", __func__, __LINE__, vap->vap_index);
+                continue;
+            }
+#endif
+#endif
             wifi_hal_info_print("%s:%d: interface:%s update hostapd params\n", __func__, __LINE__,
                 interface_name);
             if (update_hostap_interface_params(interface) != RETURN_OK) {
@@ -1932,7 +1988,7 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
             if (radio->configured && radio->oper_param.enable) {
                 wifi_hal_info_print("%s:%d: interface:%s set %s\n", __func__, __LINE__,
                     interface_name, vap->u.bss_info.enabled ? "up" : "down");
-#ifdef QCOM_ATH12K_PORT
+#if defined(QCOM_ATH12K_PORT) || (defined(_MERCURY_PRODUCT_REQ_) && defined(CONFIG_MLO))
                 /*
                  * For MLO AP VAPs, interface_name is the shared MLD interface.
                  * Bringing it DOWN removes ALL links from
@@ -1951,19 +2007,31 @@ INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map)
                                         "interface %s down (per-link interface %s brought down below)\n",
                         __func__, __LINE__, interface_name, interface->name);
                 }
-#else /* !QCOM_ATH12K_PORT */
+#else /* !QCOM_ATH12K_PORT || (!_MERCURY_PRODUCT_REQ_ && CONFIG_MLO) */
                 if (nl80211_interface_enable(interface_name, vap->u.bss_info.enabled) !=
                         RETURN_OK &&
                     repurposed_apply) {
                     failed_step = "set the interface state";
                     goto vap_apply_failed;
                 }
-#endif /* QCOM_ATH12K_PORT */
+#endif /* QCOM_ATH12K_PORT || (_MERCURY_PRODUCT_REQ_ && CONFIG_MLO)*/
 #if (defined(VNTXER5_PORT) || defined(_MERCURY_PRODUCT_REQ_)) && defined(CONFIG_MLO)
-                if (radio->oper_param.variant & WIFI_80211_VARIANT_BE)
-                {
-                    snprintf(mld_ifname, sizeof(mld_ifname), "mld%d", vap->vap_index);
-                    nl80211_interface_enable(mld_ifname, vap->u.bss_info.enabled);
+                if ((radio->oper_param.variant & WIFI_80211_VARIANT_BE) &&
+                    wifi_hal_is_mld_enabled(interface)) {
+                    char *mld_name = wifi_hal_get_mld_name_by_interface_name(interface->name);
+                    if (mld_name != NULL) {
+                        snprintf(mld_ifname, sizeof(mld_ifname), "%s", mld_name);
+                        /* Change the link state without bringing down its shared master. */
+                        nl80211_interface_enable(interface->name, vap->u.bss_info.enabled);
+                        if (vap->u.bss_info.enabled) {
+                            nl80211_interface_enable(mld_ifname, true);
+                        }
+#ifdef VNTXER5_PORT
+                    } else {
+                        snprintf(mld_ifname, sizeof(mld_ifname), "mld%d", vap->vap_index);
+                        nl80211_interface_enable(mld_ifname, vap->u.bss_info.enabled);
+#endif
+                    }
                 }
 #endif /* (VNTXER5_PORT || _MERCURY_PRODUCT_REQ_ ) && CONFIG_MLO */
             }
