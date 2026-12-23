@@ -11912,24 +11912,26 @@ int nl80211_connect_sta(wifi_interface_info_t *interface)
     }
 #endif /* CONFIG_IEEE80211BE & CONFIG_GENERIC_MLO */
 
-    if (interface->wpa_s.current_bss == NULL) {
-        interface->wpa_s.current_bss = (struct wpa_bss *)malloc(
-            sizeof(struct wpa_bss) + bss_ie->buff_len);
-        if (interface->wpa_s.current_bss == NULL) {
-            wifi_hal_error_print("%s:%d NULL Pointer\n", __func__, __LINE__);
-            return -1;
-        }
-    } else {
+    if (interface->wpa_s.current_bss != NULL) {
         struct dl_list *list = &interface->wpa_s.current_bss->list;
 
         /* Check if node is already in a dl_list */
         if (list->next != NULL && list->prev != NULL &&
             (list->next != list || list->prev != list)) {
-            wifi_hal_error_print("%s:%d: Removing current_bss from list before memset\n", __func__,
+            wifi_hal_error_print("%s:%d: Removing current_bss from list before free\n", __func__,
                 __LINE__);
             /* Remove from the BSS linked list */
             dl_list_del(list);
         }
+        /* It was sized for the IEs of an earlier connect */
+        free(interface->wpa_s.current_bss);
+        interface->wpa_s.current_bss = NULL;
+    }
+    interface->wpa_s.current_bss = (struct wpa_bss *)malloc(
+        sizeof(struct wpa_bss) + bss_ie->buff_len);
+    if (interface->wpa_s.current_bss == NULL) {
+        wifi_hal_error_print("%s:%d NULL Pointer\n", __func__, __LINE__);
+        return -1;
     }
     // Fill in current bss struct where we are going to connect.
     memset(interface->wpa_s.current_bss, 0, sizeof(struct wpa_bss) + bss_ie->buff_len);
