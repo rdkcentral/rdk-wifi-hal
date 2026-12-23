@@ -747,7 +747,7 @@ int platform_get_chanspec_list(unsigned int radioIndex, wifi_channelBandwidth_t 
 int platform_set_acs_exclusion_list(wifi_radio_index_t index, char *buff)
 {
     wifi_hal_dbg_print("%s:%d \n", __func__, __LINE__);
-    return 0;
+    return WIFI_HAL_UNSUPPORTED;
 }
 
 /* UD platform private VAP indices (from QCOM_ATH12K_PORT interface map):
