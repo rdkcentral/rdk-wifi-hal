@@ -13623,7 +13623,7 @@ static void parse_eht_oper(const uint8_t type, uint8_t len, const uint8_t *data,
     (void)type;
     (void)ie_buffer;
 
-    if ((data[1] & EHT_OPER_INFO_PRESENT) && len >= 7) {
+    if (len >= 7 && (data[1] & EHT_OPER_INFO_PRESENT)) {
         switch (data[6] & 0x07) {
         case EHT_OPER_CHANNEL_WIDTH_40MHZ:
             bss->oper_chan_bw = WIFI_CHANNELBANDWIDTH_40MHZ;
@@ -13938,7 +13938,7 @@ static void parse_ies(unsigned char *ie, int ielen, wifi_bss_info_t *bss,
     bss->supp_chan_bw |= WIFI_CHANNELBANDWIDTH_20MHZ;
     bss->oper_chan_bw = WIFI_CHANNELBANDWIDTH_20MHZ;
 
-    while (ielen >= 2 && ielen >= ie[1]) {
+    while (ielen >= 2 && ielen >= ie[1] + 2) {
         uint16_t elem_id = (uint16_t)ie[0];
 
         if (elem_id < ARRAY_SIZE(ie_parsers) &&
