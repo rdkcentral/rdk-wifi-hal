@@ -1486,7 +1486,10 @@ static wifi_associated_dev3_t *sta_in_driver_assoclist(wifi_associated_dev3_t *d
     unsigned int index;
 
     for (index = 0; index < num_devs; index++) {
-        if (memcmp(dev_array->cli_MACAddress, sta_addr, sizeof(mac_address_t)) == 0) {
+        /* An MLD client is tracked by its MLD MAC, while cli_MACAddress holds the link MAC */
+        if (memcmp(dev_array->cli_MACAddress, sta_addr, sizeof(mac_address_t)) == 0 ||
+            (dev_array->cli_MLDEnable &&
+                memcmp(dev_array->cli_MLDAddr, sta_addr, sizeof(mac_address_t)) == 0)) {
             return dev_array;
         }
         dev_array++;
