@@ -7724,7 +7724,14 @@ int nl80211_update_wiphy(wifi_radio_info_t *radio)
                     hostapd_config_clear_wpa_psk(&interface->u.ap.hapd.conf->ssid.wpa_psk);
 
                 pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
-                nl80211_interface_enable(wifi_hal_get_interface_name(interface), false);
+#if HOSTAPD_VERSION >= 211 && defined(CONFIG_GENERIC_MLO)
+                /* Disabling interface causes all links to go down */
+                if (!wifi_hal_is_mld_enabled(interface)) {
+                    nl80211_interface_enable(wifi_hal_get_interface_name(interface), false);
+                }
+#else
+                 nl80211_interface_enable(wifi_hal_get_interface_name(interface), false);
+#endif /* HOSTAPD_VERSION >= 211 && CONFIG_GENERIC_MLO */
         }
         interface = hash_map_get_next(radio->interface_map, interface);
     }
@@ -9823,6 +9830,27 @@ scan_msg_nla_put_failure:
 
 #define MAX_PWD_LEN 64
 #define MAX_SAE_GROUP 5
+
+#if defined(EASY_MESH_NODE) && !defined(CONFIG_WIFI_EMULATOR) && !defined(BANANA_PI_PORT)
+/* Backhaul-only BSS rejects association (status 12) unless the assoc request carries
+ * the Wi-Fi Alliance Multi-AP IE with the backhaul STA bit set. */
+static size_t nl80211_add_multi_ap_backhaul_sta_ie(wifi_vap_info_t *vap, u8 *buf, size_t len)
+{
+    static const u8 multi_ap_ie[] = {
+        WLAN_EID_VENDOR_SPECIFIC, 7, 0x50, 0x6f, 0x9a, 0x1b, /* WFA OUI + Multi-AP OUI type */
+        0x06, 0x01, /* Multi-AP Extension subelement, length 1 */
+        0x80 /* Backhaul STA */
+    };
+
+    if (!is_wifi_hal_vap_mesh_sta(vap->vap_index) || len < sizeof(multi_ap_ie)) {
+        return 0;
+    }
+
+    memcpy(buf, multi_ap_ie, sizeof(multi_ap_ie));
+    return sizeof(multi_ap_ie);
+}
+#endif
+
 int nl80211_connect_sta(wifi_interface_info_t *interface)
 {
     int ret;
@@ -9844,6 +9872,12 @@ int nl80211_connect_sta(wifi_interface_info_t *interface)
     backhaul = &interface->u.sta.backhaul;
     security = &vap->u.sta_info.security;
 
+#if defined(CONFIG_IEEE80211BE) && defined(CONFIG_GENERIC_MLO)
+    /* Reset MLO data before connecting to a new AP. */
+    memset(&interface->mlo_params, 0, sizeof(interface->mlo_params));
+    interface->mlo_params.assoc_link_id = -1;
+#endif /* CONFIG_IEEE80211BE & CONFIG_GENERIC_MLO */
+
 #if defined(CONFIG_WIFI_EMULATOR) || defined(BANANA_PI_PORT)
 #if !defined(CONFIG_IEEE80211BE) || !defined(CONFIG_GENERIC_MLO)
     struct wpa_bss *bss;
@@ -9857,6 +9891,19 @@ int nl80211_connect_sta(wifi_interface_info_t *interface)
         (int *)&radio_index);
     wifi_ie_info_t *bss_ie = &interface->bss_elem_ie[radio_index];
     wifi_ie_info_t *beacon_ie = &interface->beacon_elem_ie[radio_index];
+
+    /* Seed the IE cache from the selected backhaul candidate. */
+    if (backhaul->ie_len > 0) {
+        u8 *buff = realloc(bss_ie->buff, backhaul->ie_len);
+        if (buff == NULL) {
+            wifi_hal_error_print("%s:%d: Failed to allocate selected backhaul IE buffer\n",
+                __func__, __LINE__);
+            return -1;
+        }
+        memcpy(buff, backhaul->ie, backhaul->ie_len);
+        bss_ie->buff = buff;
+        bss_ie->buff_len = backhaul->ie_len;
+    }
 
     wifi_hal_dbg_print("%s:%d:bssid:%s frequency:%d ssid:%s sta radio:%d for vap radio:%d\n",
         __func__, __LINE__, to_mac_str(backhaul->bssid, bssid_str),
@@ -10671,6 +10718,9 @@ int nl80211_connect_sta(wifi_interface_info_t *interface)
                 pos += interface->u.sta.wpa_sm->assoc_rsnxe_len;
             }
 #endif
+#if defined(EASY_MESH_NODE) && !defined(CONFIG_WIFI_EMULATOR) && !defined(BANANA_PI_PORT)
+            pos += nl80211_add_multi_ap_backhaul_sta_ie(vap, pos, rsn_ie + sizeof(rsn_ie) - pos);
+#endif
             if (nla_put(msg, NL80211_ATTR_IE, pos - rsn_ie, rsn_ie) < 0) {
                 wifi_hal_error_print("%s:%d: Failed to set RSN IE\n", __func__, __LINE__);
                 nlmsg_free(msg);
@@ -10705,6 +10755,28 @@ int nl80211_connect_sta(wifi_interface_info_t *interface)
     return -1;
 }
 
+static UINT wifi_hal_nl80211_to_channel_width(int width)
+{
+    switch (width) {
+    case NL80211_CHAN_WIDTH_20:
+        return WIFI_CHANNELBANDWIDTH_20MHZ;
+    case NL80211_CHAN_WIDTH_40:
+        return WIFI_CHANNELBANDWIDTH_40MHZ;
+    case NL80211_CHAN_WIDTH_80:
+        return WIFI_CHANNELBANDWIDTH_80MHZ;
+    case NL80211_CHAN_WIDTH_160:
+        return WIFI_CHANNELBANDWIDTH_160MHZ;
+#ifdef CONFIG_IEEE80211BE
+    case NL80211_CHAN_WIDTH_320:
+        return WIFI_CHANNELBANDWIDTH_320MHZ;
+#endif /* CONFIG_IEEE80211BE */
+    case NL80211_CHAN_WIDTH_80P80:
+        return WIFI_CHANNELBANDWIDTH_80_80MHZ;
+    default:
+        return 0;
+    }
+}
+
 static int conn_get_interface_handler(struct nl_msg *msg, void *arg)
 {
     wifi_interface_info_t *interface  = (wifi_interface_info_t*)arg;
@@ -10715,12 +10787,11 @@ static int conn_get_interface_handler(struct nl_msg *msg, void *arg)
     wifi_vap_info_t *vap;
     int bw = NL80211_CHAN_WIDTH_20_NOHT;
     wifi_device_callbacks_t *callbacks;
-    wifi_station_stats_t sta;
+    wifi_station_stats_t sta = { 0 };
     wifi_radio_info_t *radio =  NULL;
     wifi_radio_operationParam_t *radio_param = NULL;
     int op_class;
-    u8 channel;
-
+    u8 channel = 0;
 
     gnlh = nlmsg_data(nlmsg_hdr(msg));
     nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0), genlmsg_attrlen(gnlh, 0), NULL);
@@ -10748,9 +10819,7 @@ static int conn_get_interface_handler(struct nl_msg *msg, void *arg)
             if (nla_parse_nested(ltb, NL80211_ATTR_MAX, link, NULL) < 0)
                 continue;
 
-            if (!ltb[NL80211_ATTR_MLO_LINK_ID] ||
-                !ltb[NL80211_ATTR_WIPHY_FREQ] ||
-                !ltb[NL80211_ATTR_CHANNEL_WIDTH]) {
+            if (!ltb[NL80211_ATTR_MLO_LINK_ID]) {
                 wifi_hal_error_print("%s:%d: Missing link data\n", __func__, __LINE__);
                 return NL_SKIP;
             }
@@ -10761,6 +10830,11 @@ static int conn_get_interface_handler(struct nl_msg *msg, void *arg)
                 wifi_hal_dbg_print("%s:%d: Link %u is not assoc link (%u)\n", __func__, __LINE__,
                                    link_id, interface->mlo_params.assoc_link_id);
                 continue;
+            }
+
+            if (!ltb[NL80211_ATTR_WIPHY_FREQ] || !ltb[NL80211_ATTR_CHANNEL_WIDTH]) {
+                wifi_hal_error_print("%s:%d: Missing link data\n", __func__, __LINE__);
+                return NL_SKIP;
             }
 
             ieee80211_freq_to_chan(nla_get_u32(ltb[NL80211_ATTR_WIPHY_FREQ]), &channel);
@@ -10779,30 +10853,7 @@ static int conn_get_interface_handler(struct nl_msg *msg, void *arg)
     }
 #endif /* CONFIG_GENERIC_MLO & CONFIG_IEEE80211BE */
 
-    switch (bw) {
-    case NL80211_CHAN_WIDTH_20:
-        channel_width = WIFI_CHANNELBANDWIDTH_20MHZ;
-        break;
-    case NL80211_CHAN_WIDTH_40:
-        channel_width = WIFI_CHANNELBANDWIDTH_40MHZ;
-        break;
-    case NL80211_CHAN_WIDTH_80:
-        channel_width = WIFI_CHANNELBANDWIDTH_80MHZ;
-        break;
-    case NL80211_CHAN_WIDTH_160:
-        channel_width = WIFI_CHANNELBANDWIDTH_160MHZ;
-        break;
-#ifdef CONFIG_IEEE80211BE
-    case NL80211_CHAN_WIDTH_320:
-        channel_width = WIFI_CHANNELBANDWIDTH_320MHZ;
-        break;
-#endif /* CONFIG_IEEE80211BE */
-    case NL80211_CHAN_WIDTH_80P80:
-        channel_width = WIFI_CHANNELBANDWIDTH_80_80MHZ;
-        break;
-    default:
-        break;
-    }
+    channel_width = wifi_hal_nl80211_to_channel_width(bw);
 
     radio = get_radio_by_rdk_index(interface->vap_info.radio_index);
     if (radio == NULL) {
@@ -10827,6 +10878,137 @@ static int conn_get_interface_handler(struct nl_msg *msg, void *arg)
 
     sta.vap_index = vap->vap_index;
     sta.connect_status = wifi_connection_status_connected;
+
+#if defined(BANANA_PI_PORT) && defined(CONFIG_GENERIC_MLO) && defined(CONFIG_IEEE80211BE)
+    if (interface->mlo_params.valid_links > 0 && interface->mlo_params.assoc_link_id >= 0 &&
+        interface->mlo_params.assoc_link_id < MAX_NUM_MLD_LINKS && tb[NL80211_ATTR_MLO_LINKS]) {
+        unsigned int link_id;
+        unsigned char *bsta_mld_addr = wifi_hal_get_mld_mac_address(interface);
+
+        if (bsta_mld_addr == NULL || is_zero_ether_addr(bsta_mld_addr)) {
+            bsta_mld_addr = vap->u.sta_info.mac;
+        }
+        if (!is_zero_ether_addr(bsta_mld_addr) &&
+            !is_zero_ether_addr(interface->mlo_params.mld_addr)) {
+            sta.mld_info.common_info.mld_enable = true;
+            sta.mld_info.common_info.mld_link_id =
+                (unsigned int)interface->mlo_params.assoc_link_id;
+            memcpy(sta.mld_info.common_info.mld_addr, bsta_mld_addr, sizeof(mac_address_t));
+            memcpy(sta.mld_info.local_addr, bsta_mld_addr, sizeof(mac_address_t));
+            memcpy(sta.mld_info.peer_addr, interface->mlo_params.mld_addr, sizeof(mac_address_t));
+        }
+
+        int rem;
+
+        if (sta.mld_info.common_info.mld_enable) {
+            for (link_id = 0; link_id < MAX_NUM_MLD_LINKS; link_id++) {
+                struct nlattr *link_attr;
+                struct nlattr *active_link_attrs[NL80211_ATTR_MAX + 1] = { 0 };
+                wifi_mld_link_info_t *link_info;
+                wifi_radio_info_t *link_radio = NULL;
+                wifi_radio_operationParam_t link_radio_param;
+                unsigned int freq;
+                unsigned char link_channel = 0;
+                unsigned int link_width = 0;
+                bool is_active = false;
+
+                if (!(interface->mlo_params.valid_links & BIT(link_id))) {
+                    continue;
+                }
+
+                nla_for_each_nested(link_attr, tb[NL80211_ATTR_MLO_LINKS], rem) {
+                    struct nlattr *ltb[NL80211_ATTR_MAX + 1] = { 0 };
+                    if (nla_parse_nested(ltb, NL80211_ATTR_MAX, link_attr, NULL) < 0 ||
+                        !ltb[NL80211_ATTR_MLO_LINK_ID] ||
+                        nla_len(ltb[NL80211_ATTR_MLO_LINK_ID]) != sizeof(u8) ||
+                        nla_get_u8(ltb[NL80211_ATTR_MLO_LINK_ID]) != link_id) {
+                        continue;
+                    }
+                    memcpy(active_link_attrs, ltb, sizeof(active_link_attrs));
+                    is_active = ltb[NL80211_ATTR_MLO_LINK_DISABLED] == NULL &&
+                        ltb[NL80211_ATTR_WIPHY_FREQ] &&
+                        nla_len(ltb[NL80211_ATTR_WIPHY_FREQ]) == sizeof(u32) &&
+                        ltb[NL80211_ATTR_CHANNEL_WIDTH] &&
+                        nla_len(ltb[NL80211_ATTR_CHANNEL_WIDTH]) == sizeof(u32);
+                    break;
+                }
+
+                if (!active_link_attrs[NL80211_ATTR_MLO_LINK_ID]) {
+                    continue;
+                }
+
+                freq = interface->mlo_params.mld_links[link_id].freq > 0 ?
+                    (unsigned int)interface->mlo_params.mld_links[link_id].freq :
+                    0;
+                if (is_active && active_link_attrs[NL80211_ATTR_WIPHY_FREQ] &&
+                    nla_len(active_link_attrs[NL80211_ATTR_WIPHY_FREQ]) == sizeof(u32)) {
+                    freq = nla_get_u32(active_link_attrs[NL80211_ATTR_WIPHY_FREQ]);
+                }
+                if (freq == 0 ||
+                    is_zero_ether_addr(interface->mlo_params.mld_links[link_id].bssid)) {
+                    continue;
+                }
+
+                for (unsigned int i = 0; i < g_wifi_hal.num_radios; i++) {
+                    if (is_chan_freq_supported_on_radio(&g_wifi_hal.radio_info[i], freq)) {
+                        link_radio = &g_wifi_hal.radio_info[i];
+                        break;
+                    }
+                }
+                if (link_radio == NULL) {
+                    wifi_hal_error_print("%s:%d: no radio found for MLO link:%u freq:%u\n",
+                        __func__, __LINE__, link_id, freq);
+                    continue;
+                }
+
+                if (sta.mld_info.num_links >= MAX_NUM_RADIOS) {
+                    wifi_hal_error_print("%s:%d: MLO link count exceeds HAL capacity\n", __func__,
+                        __LINE__);
+                    break;
+                }
+
+                link_info = &sta.mld_info.links[sta.mld_info.num_links];
+                link_info->radio_index = link_radio->rdk_radio_index;
+                link_info->link_id = link_id;
+                link_info->is_assoc_link = link_id ==
+                    (unsigned int)interface->mlo_params.assoc_link_id;
+                link_info->is_active = is_active;
+                memcpy(link_info->ap_link_addr, interface->mlo_params.mld_links[link_id].bssid,
+                    sizeof(mac_address_t));
+
+                if (active_link_attrs[NL80211_ATTR_MAC] &&
+                    nla_len(active_link_attrs[NL80211_ATTR_MAC]) == ETH_ALEN &&
+                    !is_zero_ether_addr(nla_data(active_link_attrs[NL80211_ATTR_MAC]))) {
+                    memcpy(link_info->sta_link_addr, nla_data(active_link_attrs[NL80211_ATTR_MAC]),
+                        sizeof(mac_address_t));
+                }
+
+                if (ieee80211_freq_to_chan(freq, &link_channel) != NUM_HOSTAPD_MODES) {
+                    link_info->channel = link_channel;
+                }
+
+                if (is_active && active_link_attrs[NL80211_ATTR_CHANNEL_WIDTH] &&
+                    nla_len(active_link_attrs[NL80211_ATTR_CHANNEL_WIDTH]) == sizeof(u32)) {
+                    link_width = wifi_hal_nl80211_to_channel_width(
+                        nla_get_u32(active_link_attrs[NL80211_ATTR_CHANNEL_WIDTH]));
+                    link_info->channelWidth = link_width;
+                }
+
+                if (link_width != 0) {
+                    link_radio_param = link_radio->oper_param;
+                    link_radio_param.channel = link_info->channel;
+                    link_radio_param.channelWidth = link_width;
+                    int link_op_class = get_op_class_from_radio_params(&link_radio_param);
+                    if (link_op_class > 0) {
+                        link_info->op_class = (unsigned int)link_op_class;
+                    }
+                }
+
+                sta.mld_info.num_links++;
+            }
+        }
+    }
+#endif /* BANANA_PI_PORT && CONFIG_GENERIC_MLO && CONFIG_IEEE80211BE */
 
     callbacks = get_hal_device_callbacks();
 
@@ -12074,37 +12256,40 @@ static int scan_info_handler(struct nl_msg *msg, void *arg)
             wifi_ie_info_t *bss_ie = &interface->bss_elem_ie[radio_index];
             wifi_ie_info_t *beacon_ie = &interface->beacon_elem_ie[radio_index];
 
-            // `realloc` mallocs a buffer of size 'len' if buff == NULL
-            if (ie && (bss_ie->buff = (u8 *)realloc(bss_ie->buff, len)) != NULL) {
+            /* Other APs may share the SSID (e.g. multiple backhaul AP MLDs) */
+            if (memcmp(bssid, interface->u.sta.backhaul.bssid, ETH_ALEN) == 0) {
+                // `realloc` mallocs a buffer of size 'len' if buff == NULL
+                if (ie && (bss_ie->buff = (u8 *)realloc(bss_ie->buff, len)) != NULL) {
 
-                // ie and len previously parsed
-                bss_ie->buff_len = len;
-                memcpy(bss_ie->buff, ie, bss_ie->buff_len);
+                    // ie and len previously parsed
+                    bss_ie->buff_len = len;
+                    memcpy(bss_ie->buff, ie, bss_ie->buff_len);
 
-                wifi_hal_stats_dbg_print("%s:%d: bss ie for radio:%d\n", __func__, __LINE__,
-                    radio_index);
-                wpa_hexdump(MSG_MSGDUMP, "SCAN_BSS_IE", bss_ie->buff, bss_ie->buff_len);
-            } else {
-                wifi_hal_stats_error_print("%s:%d bss ie not updated for radio:%d\r\n", __func__,
-                    __LINE__, radio_index);
-                bss_ie->buff_len = 0;
-            }
-            // `realloc` mallocs a buffer of size 'beacon_ie_len' if buff == NULL
-            if (beacon_ies &&
-                (beacon_ie->buff = (u8 *)realloc(beacon_ie->buff, beacon_ie_len)) != NULL) {
+                    wifi_hal_stats_dbg_print("%s:%d: bss ie for radio:%d\n", __func__, __LINE__,
+                        radio_index);
+                    wpa_hexdump(MSG_MSGDUMP, "SCAN_BSS_IE", bss_ie->buff, bss_ie->buff_len);
+                } else {
+                    wifi_hal_stats_error_print("%s:%d bss ie not updated for radio:%d\r\n",
+                        __func__, __LINE__, radio_index);
+                    bss_ie->buff_len = 0;
+                }
+                // `realloc` mallocs a buffer of size 'beacon_ie_len' if buff == NULL
+                if (beacon_ies &&
+                    (beacon_ie->buff = (u8 *)realloc(beacon_ie->buff, beacon_ie_len)) != NULL) {
 
-                // beacon_ies and beacon_ie_len previously parsed
-                beacon_ie->buff_len = beacon_ie_len;
-                memcpy(beacon_ie->buff, beacon_ies, beacon_ie->buff_len);
+                    // beacon_ies and beacon_ie_len previously parsed
+                    beacon_ie->buff_len = beacon_ie_len;
+                    memcpy(beacon_ie->buff, beacon_ies, beacon_ie->buff_len);
 
-                wifi_hal_stats_dbg_print("%s:%d: beacon ies for radio:%d\n", __func__, __LINE__,
-                    radio_index);
-                wpa_hexdump(MSG_MSGDUMP, "SCAN_BSS_BEACON_IE", beacon_ie->buff,
-                    beacon_ie->buff_len);
-            } else {
-                wifi_hal_stats_error_print("%s:%d beacon ies not updated for radio: %d\r\n",
-                    __func__, __LINE__, radio_index);
-                beacon_ie->buff_len = 0;
+                    wifi_hal_stats_dbg_print("%s:%d: beacon ies for radio:%d\n", __func__, __LINE__,
+                        radio_index);
+                    wpa_hexdump(MSG_MSGDUMP, "SCAN_BSS_BEACON_IE", beacon_ie->buff,
+                        beacon_ie->buff_len);
+                } else {
+                    wifi_hal_stats_error_print("%s:%d beacon ies not updated for radio: %d\r\n",
+                        __func__, __LINE__, radio_index);
+                    beacon_ie->buff_len = 0;
+                }
             }
 #endif
         }
@@ -20893,6 +21078,135 @@ int wifi_drv_link_add(void *priv, u8 link_id, const u8 *addr, void *bss_ctx)
 }
 #endif // HOSTAPD_VERSION >= 211
 
+#if (HOSTAPD_VERSION >= 211) && defined(CONFIG_IEEE80211BE) && defined(CONFIG_GENERIC_MLO)
+struct sta_mlo_info_ctx {
+    struct driver_sta_mlo_info *mlo_info;
+    int ifindex;
+};
+
+static int get_sta_mlo_info_handler(struct nl_msg *msg, void *arg)
+{
+    struct sta_mlo_info_ctx *ctx = arg;
+    struct driver_sta_mlo_info *mlo_info = ctx->mlo_info;
+    struct nlattr *tb[NL80211_ATTR_MAX + 1], *link;
+    struct genlmsghdr *gnlh = nlmsg_data(nlmsg_hdr(msg));
+    uint16_t valid_links = 0;
+    int rem;
+
+    if (nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0), genlmsg_attrlen(gnlh, 0), NULL) <
+            0 ||
+        !tb[NL80211_ATTR_MLO_LINKS]) {
+        wifi_hal_error_print("%s:%d: Missing or invalid MLO link data\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    if (!tb[NL80211_ATTR_IFINDEX] || nla_get_u32(tb[NL80211_ATTR_IFINDEX]) != ctx->ifindex) {
+        wifi_hal_error_print("%s:%d: Missing or mismatched interface index\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    nla_for_each_nested(link, tb[NL80211_ATTR_MLO_LINKS], rem) {
+        struct nlattr *ltb[NL80211_ATTR_MAX + 1];
+        u8 link_id;
+
+        if (nla_parse_nested(ltb, NL80211_ATTR_MAX, link, NULL) < 0 ||
+            !ltb[NL80211_ATTR_MLO_LINK_ID] ||
+            nla_len(ltb[NL80211_ATTR_MLO_LINK_ID]) != sizeof(link_id) || !ltb[NL80211_ATTR_MAC] ||
+            nla_len(ltb[NL80211_ATTR_MAC]) != ETH_ALEN) {
+            wifi_hal_error_print("%s:%d: Missing or invalid MLO link address\n", __func__,
+                __LINE__);
+            return NL_SKIP;
+        }
+
+        link_id = nla_get_u8(ltb[NL80211_ATTR_MLO_LINK_ID]);
+        if (link_id >= MAX_NUM_MLD_LINKS || is_zero_ether_addr(nla_data(ltb[NL80211_ATTR_MAC]))) {
+            wifi_hal_error_print("%s:%d: Invalid MLO link ID or address\n", __func__, __LINE__);
+            return NL_SKIP;
+        }
+        if (!(mlo_info->req_links & BIT(link_id))) {
+            continue;
+        }
+        memcpy(mlo_info->links[link_id].addr, nla_data(ltb[NL80211_ATTR_MAC]), ETH_ALEN);
+        valid_links |= BIT(link_id);
+    }
+    mlo_info->valid_links = valid_links;
+
+    return NL_SKIP;
+}
+
+/* Required so wpa_supplicant's post-association wpa_sm_set_ml_info() (events.c) gets real
+ * MLO data instead of an all-zero struct, which would otherwise reset sm->mlo.valid_links
+ * and break AP-MLD-address based PTK derivation. */
+int wifi_drv_get_sta_mlo_info(void *priv, struct driver_sta_mlo_info *mlo_info)
+{
+    wifi_interface_info_t *interface = (wifi_interface_info_t *)priv;
+    struct nl_msg *msg;
+    struct sta_mlo_info_ctx ctx;
+    unsigned char link_id;
+    int assoc_link_id, ret;
+    uint16_t assoc_link_mask;
+
+    if (interface == NULL || mlo_info == NULL) {
+        wifi_hal_dbg_print("%s:%d: invalid interface or MLO info\n", __func__, __LINE__);
+        return -1;
+    }
+
+    memset(mlo_info, 0, sizeof(*mlo_info));
+
+    if (interface->mlo_params.valid_links == 0) {
+        wifi_hal_dbg_print("%s:%d: interface:%s has a non-MLO connection\n", __func__, __LINE__,
+            interface->name);
+        return 0;
+    }
+
+    assoc_link_id = interface->mlo_params.assoc_link_id;
+    if (assoc_link_id < 0 || assoc_link_id >= MAX_NUM_MLD_LINKS) {
+        wifi_hal_error_print("%s:%d: invalid MLO association link ID:%d\n", __func__, __LINE__,
+            assoc_link_id);
+        return -1;
+    }
+
+    assoc_link_mask = (uint16_t)BIT(assoc_link_id);
+    if (!(interface->mlo_params.valid_links & assoc_link_mask) ||
+        is_zero_ether_addr(interface->mlo_params.mld_addr)) {
+        wifi_hal_error_print("%s:%d: inconsistent MLO state assoc_link_id:%d valid_links:0x%x "
+                             "mld_addr:" MACSTR "\n",
+            __func__, __LINE__, assoc_link_id, interface->mlo_params.valid_links,
+            MAC2STR(interface->mlo_params.mld_addr));
+        return -1;
+    }
+
+    mlo_info->req_links = interface->mlo_params.valid_links;
+    mlo_info->assoc_link_id = (u8)assoc_link_id;
+    memcpy(mlo_info->ap_mld_addr, interface->mlo_params.mld_addr, ETH_ALEN);
+
+    for_each_link(interface->mlo_params.valid_links, link_id)
+    {
+        memcpy(mlo_info->links[link_id].bssid, interface->mlo_params.mld_links[link_id].bssid,
+            ETH_ALEN);
+        mlo_info->links[link_id].freq = interface->mlo_params.mld_links[link_id].freq;
+    }
+
+    ctx.mlo_info = mlo_info;
+    ctx.ifindex = interface->index;
+
+    msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, NL80211_CMD_GET_INTERFACE);
+    if (msg == NULL) {
+        wifi_hal_error_print("%s:%d: Failed to create NL command\n", __func__, __LINE__);
+        return -1;
+    }
+
+    ret = nl80211_send_and_recv(msg, get_sta_mlo_info_handler, &ctx, NULL, NULL);
+    if (ret != 0 || !(mlo_info->valid_links & assoc_link_mask)) {
+        wifi_hal_error_print("%s:%d: Failed to get MLO link addresses for interface:%s ret:%d\n",
+            __func__, __LINE__, interface->name, ret);
+        return -1;
+    }
+
+    return 0;
+}
+#endif /* (HOSTAPD_VERSION >= 211) && CONFIG_IEEE80211BE && CONFIG_GENERIC_MLO */
+
 const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
     .name = "nl80211",
     .desc = "Linux nl80211/cfg80211",
@@ -21085,6 +21399,9 @@ const struct wpa_driver_ops g_wpa_driver_nl80211_ops = {
 #endif /* HOSTAPD_VERSION >= 210 */
 #if HOSTAPD_VERSION >= 211 // 2.11
     .link_add = wifi_drv_link_add,
+#if defined(CONFIG_IEEE80211BE) && defined(CONFIG_GENERIC_MLO)
+    .get_sta_mlo_info = wifi_drv_get_sta_mlo_info,
+#endif
 #endif // HOSTAPD_VERSION >= 211
 };
 
@@ -21248,5 +21565,8 @@ const struct wpa_driver_ops g_wpa_supplicant_driver_nl80211_ops = {
 #if HOSTAPD_VERSION >= 210
     .get_sta_auth_type = wifi_drv_get_sta_auth_type,
 #endif /* HOSTAPD_VERSION >= 210 */
+#if (HOSTAPD_VERSION >= 211) && defined(CONFIG_IEEE80211BE) && defined(CONFIG_GENERIC_MLO)
+    .get_sta_mlo_info = wifi_drv_get_sta_mlo_info,
+#endif
 };
 #endif //CONFIG_WIFI_EMULATOR
