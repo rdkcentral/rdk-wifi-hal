@@ -718,6 +718,15 @@ void create_connect_steering_event(wifi_interface_info_t *interface, wifi_steeri
 
     steering_event->datarateInfo.maxChwidth = 20;
 
+    /* There is no association request for a link the station did not associate on: an MLD station
+     * sends one request, on one link, and is added on the other links without it. The capabilities
+     * read from the request stay unset for such a link. */
+    if (mgmt == NULL || len < 4) {
+        wifi_hal_info_print("%s:%d: no association request for interface:%s\n", __func__, __LINE__,
+            interface->name);
+        return;
+    }
+
     fc = le_to_host16(mgmt->frame_control);
     stype = WLAN_FC_GET_STYPE(fc);
     wifi_hal_info_print("%s:%d: mgmt frame stype:%d\n", __func__, __LINE__, stype);
