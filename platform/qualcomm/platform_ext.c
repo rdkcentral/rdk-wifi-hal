@@ -1934,6 +1934,11 @@ int platform_switch_channel_in_cac(wifi_radio_info_t *radio)
         ret |= system(cmd);
         ret |= nl80211_interface_enable(interface->name, true);
     }
+    wifi_hal_info_print("%s:%d: DGG %d %d\n", __func__,
+            __LINE__, dfs_thread_running, nl_fd);
+    if (!dfs_thread_running) {
+        dfs_nl_listen_start();
+    }
 
     return ret ? -1 : 0;
 }
