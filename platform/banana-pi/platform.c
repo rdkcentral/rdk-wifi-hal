@@ -757,11 +757,102 @@ static void set_wifi_standard_from_rate(struct nlattr **rate, char *cli_Operatin
     }
 }
 
+/* Outcome of one station query. UNKNOWN means the link membership or the link counters of an MLD
+ * VAP could not be read, so the query must fail rather than report a wrong or zero-filled sample.
+ */
+typedef enum {
+    STA_LINK_UNKNOWN,
+    STA_LINK_MATCHED,
+    STA_LINK_EXCLUDED,
+} sta_link_state_t;
+
+/* Context shared with get_sta_stats_handler for one station query.
+ * link_id is the AP MLD link of the queried VAP, or -1 when the VAP is not an MLD link. */
+typedef struct {
+    wifi_associated_dev3_t *dev;
+    const unsigned char *requested_mac;
+    int link_id;
+    sta_link_state_t state;
+} sta_stats_ctx_t;
+
+#if HOSTAPD_VERSION >= 211 && defined(CONFIG_IEEE80211BE) && defined(CONFIG_GENERIC_MLO)
+/* Select the counters of the affiliated STA for the queried AP MLD link.
+ * For an MLD client the kernel returns the MLD address in NL80211_ATTR_MAC and one nested entry
+ * per link in NL80211_ATTR_MLO_LINKS. Report the link address as the station address, keep the
+ * MLD address in cli_MLDAddr and use the counters of this link only. Returns 1 when the link is
+ * found, 0 when the link list is readable and has no link with this link_id (the client is not
+ * associated on this VAP) and -1 when the link list is malformed, so membership is unknown. */
+static int get_mld_link_sta_info(struct nlattr *mlo_links, int link_id, wifi_associated_dev3_t *dev,
+    struct nlattr **link_sta_info)
+{
+    struct nlattr *link_nest;
+    struct nlattr *link_mac = NULL;
+    struct nlattr *sta_info = NULL;
+    int rem_links;
+    bool link_seen[MAX_NUM_MLD_LINKS] = { false };
+
+    nla_for_each_nested(link_nest, mlo_links, rem_links) {
+        struct nlattr *link_tb[NL80211_ATTR_MAX + 1] = {};
+        struct nlattr *attr;
+        int rem_attrs;
+        uint8_t sta_link_id;
+        bool has_link_id = false;
+
+        /* Check attribute framing and reject duplicate link IDs before parsing. */
+        nla_for_each_nested(attr, link_nest, rem_attrs) {
+            if (nla_type(attr) == NL80211_ATTR_MLO_LINK_ID) {
+                if (has_link_id) {
+                    return -1;
+                }
+                has_link_id = true;
+            }
+        }
+        if (rem_attrs != 0 ||
+            nla_parse(link_tb, NL80211_ATTR_MAX, nla_data(link_nest), nla_len(link_nest), NULL) <
+                0 ||
+            link_tb[NL80211_ATTR_MLO_LINK_ID] == NULL ||
+            nla_len(link_tb[NL80211_ATTR_MLO_LINK_ID]) != sizeof(uint8_t)) {
+            return -1;
+        }
+        sta_link_id = nla_get_u8(link_tb[NL80211_ATTR_MLO_LINK_ID]);
+        if (sta_link_id >= MAX_NUM_MLD_LINKS || link_seen[sta_link_id]) {
+            return -1;
+        }
+        link_seen[sta_link_id] = true;
+        if (sta_link_id != link_id) {
+            continue;
+        }
+        if (link_tb[NL80211_ATTR_MAC] == NULL ||
+            nla_len(link_tb[NL80211_ATTR_MAC]) != (int)sizeof(mac_address_t) ||
+            is_zero_ether_addr(nla_data(link_tb[NL80211_ATTR_MAC]))) {
+            return -1;
+        }
+
+        link_mac = link_tb[NL80211_ATTR_MAC];
+        sta_info = link_tb[NL80211_ATTR_STA_INFO];
+    }
+
+    if (nla_len(mlo_links) == 0 || rem_links != 0) {
+        return -1;
+    }
+    if (link_mac == NULL) {
+        return 0;
+    }
+    dev->cli_MLDEnable = TRUE;
+    memcpy(dev->cli_MLDAddr, dev->cli_MACAddress, sizeof(mac_address_t));
+    memcpy(dev->cli_MACAddress, nla_data(link_mac), sizeof(mac_address_t));
+    *link_sta_info = sta_info;
+    return 1;
+}
+#endif /* HOSTAPD_VERSION >= 211 && CONFIG_IEEE80211BE && CONFIG_GENERIC_MLO */
+
 static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
 {
-    wifi_associated_dev3_t *dev = (wifi_associated_dev3_t *)arg;
+    sta_stats_ctx_t *ctx = (sta_stats_ctx_t *)arg;
+    wifi_associated_dev3_t *dev = ctx->dev;
     struct nlattr *tb[NL80211_ATTR_MAX + 1];
     struct nlattr *stats[NL80211_STA_INFO_MAX + 1];
+    struct nlattr *sta_info;
     struct genlmsghdr *gnlh = nlmsg_data(nlmsg_hdr(msg));
     static struct nla_policy stats_policy[NL80211_STA_INFO_MAX + 1] = {
                 [NL80211_STA_INFO_INACTIVE_TIME] = { .type = NLA_U32 },
@@ -782,28 +873,140 @@ static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
     static struct nla_policy rate_policy[NL80211_RATE_INFO_MAX + 1] = {
                 [NL80211_RATE_INFO_BITRATE32] = { .type = NLA_U32 },
     };
-    struct nl80211_sta_flag_update *sta_flags;
+    struct nl80211_sta_flag_update *sta_flags = NULL;
+    bool mlo_reply = false;
+    int stats_ret;
 
     if (nla_parse(tb, NL80211_ATTR_MAX, genlmsg_attrdata(gnlh, 0),genlmsg_attrlen(gnlh, 0),
         NULL) < 0) {
         wifi_hal_error_print("%s:%d Failed to parse sta data\n", __func__, __LINE__);
+        ctx->state = STA_LINK_UNKNOWN;
         return NL_SKIP;
     }
 
-    if (!tb[NL80211_ATTR_STA_INFO]) {
+    if (tb[NL80211_ATTR_MAC] == NULL ||
+        nla_len(tb[NL80211_ATTR_MAC]) != (int)sizeof(mac_address_t) ||
+        memcmp(nla_data(tb[NL80211_ATTR_MAC]), ctx->requested_mac, sizeof(mac_address_t)) != 0) {
+        wifi_hal_error_print("%s:%d Missing, invalid or mismatched station MAC\n", __func__,
+            __LINE__);
+        ctx->state = STA_LINK_UNKNOWN;
+        return NL_SKIP;
+    }
+
+#if HOSTAPD_VERSION >= 211 && defined(CONFIG_IEEE80211BE) && defined(CONFIG_GENERIC_MLO)
+    if (ctx->state == STA_LINK_UNKNOWN) {
+        struct nlattr *attr;
+        int rem_attrs;
+        bool mlo_links_seen = false;
+        nla_for_each_attr(attr, genlmsg_attrdata(gnlh, 0), genlmsg_attrlen(gnlh, 0), rem_attrs) {
+            if (nla_type(attr) == NL80211_ATTR_MLO_LINKS) {
+                if (mlo_links_seen) {
+                    wifi_hal_error_print("%s:%d Duplicate MLO link list in station reply\n",
+                        __func__, __LINE__);
+                    return NL_SKIP;
+                }
+                mlo_links_seen = true;
+            }
+        }
+        if (rem_attrs != 0) {
+            wifi_hal_error_print("%s:%d Incomplete station reply attributes\n", __func__, __LINE__);
+            return NL_SKIP;
+        }
+    }
+    mlo_reply = tb[NL80211_ATTR_MLO_LINKS] != NULL;
+    if (mlo_reply && ctx->link_id < 0) {
+        wifi_hal_dbg_print("%s:%d Cannot select station stats without an AP link ID\n", __func__,
+            __LINE__);
+        ctx->state = STA_LINK_UNKNOWN;
+        return NL_SKIP;
+    }
+#endif /* HOSTAPD_VERSION >= 211 && CONFIG_IEEE80211BE && CONFIG_GENERIC_MLO */
+
+    /* An MLD reply may carry link stats without the aggregate station info */
+    if (!tb[NL80211_ATTR_STA_INFO] && !mlo_reply) {
         wifi_hal_error_print("%s:%d Failed to get sta info attribute\n", __func__, __LINE__);
         return NL_SKIP;
     }
 
-    if (tb[NL80211_ATTR_MAC]) {
-        memcpy(dev->cli_MACAddress, nla_data(tb[NL80211_ATTR_MAC]), sizeof(mac_address_t));
-    }
+    memcpy(dev->cli_MACAddress, nla_data(tb[NL80211_ATTR_MAC]), sizeof(mac_address_t));
 
-    if (nla_parse_nested(stats, NL80211_STA_INFO_MAX, tb[NL80211_ATTR_STA_INFO], stats_policy)) {
-	wifi_hal_error_print("%s:%d Failed to parse nested attributes\n", __func__, __LINE__);
+    /* Non-MLD VAP: the top-level station info already holds this VAP's counters.
+     * MLD VAP: use the counters of the affiliated link, and skip the station
+     * (state is not MATCHED) when the client has no link on this VAP. */
+    sta_info = tb[NL80211_ATTR_STA_INFO];
+    /* Authorization is station-wide; read it from the top-level info, when present, before
+     * selecting link stats. */
+    stats_ret = sta_info == NULL ?
+        -1 :
+        nla_parse_nested(stats, NL80211_STA_INFO_MAX, sta_info, stats_policy);
+    if (stats_ret == 0 && stats[NL80211_STA_INFO_STA_FLAGS]) {
+        sta_flags = nla_data(stats[NL80211_STA_INFO_STA_FLAGS]);
+    }
+#if HOSTAPD_VERSION >= 211 && defined(CONFIG_IEEE80211BE) && defined(CONFIG_GENERIC_MLO)
+    if (mlo_reply) {
+        int link_ret = get_mld_link_sta_info(tb[NL80211_ATTR_MLO_LINKS], ctx->link_id, dev,
+            &sta_info);
+
+        if (link_ret <= 0) {
+            ctx->state = (link_ret == 0) ? STA_LINK_EXCLUDED : STA_LINK_UNKNOWN;
+            return NL_SKIP;
+        }
+    }
+#endif /* HOSTAPD_VERSION >= 211 && CONFIG_IEEE80211BE && CONFIG_GENERIC_MLO */
+
+    if (sta_info == NULL) {
+        wifi_hal_dbg_print("%s:%d No station info attribute for sta, counters unavailable\n",
+            __func__, __LINE__);
         return NL_SKIP;
     }
 
+    if (mlo_reply) {
+        struct nlattr *attr;
+        int rem_attrs;
+        nla_for_each_nested(attr, sta_info, rem_attrs) {}
+        stats_ret = rem_attrs == 0 ?
+            nla_parse_nested(stats, NL80211_STA_INFO_MAX, sta_info, stats_policy) :
+            -1;
+    }
+    if (stats_ret != 0) {
+        wifi_hal_error_print("%s:%d Failed to parse nested attributes\n", __func__, __LINE__);
+        return NL_SKIP;
+    }
+
+    if (mlo_reply &&
+        (!stats[NL80211_STA_INFO_RX_BYTES] || !stats[NL80211_STA_INFO_TX_BYTES] ||
+            !stats[NL80211_STA_INFO_RX_PACKETS] || !stats[NL80211_STA_INFO_TX_PACKETS])) {
+        wifi_hal_dbg_print("%s:%d Incomplete byte or packet counters for MLO link %d\n", __func__,
+            __LINE__, ctx->link_id);
+        ctx->state = STA_LINK_UNKNOWN;
+        return NL_SKIP;
+    }
+
+    if (mlo_reply &&
+        (sta_flags == NULL || !(sta_flags->mask & (1 << NL80211_STA_FLAG_AUTHORIZED))) &&
+        stats[NL80211_STA_INFO_STA_FLAGS]) {
+        sta_flags = nla_data(stats[NL80211_STA_INFO_STA_FLAGS]);
+    }
+    if (sta_flags != NULL) {
+        dev->cli_AuthenticationState = sta_flags->mask & (1 << NL80211_STA_FLAG_AUTHORIZED) &&
+            sta_flags->set & (1 << NL80211_STA_FLAG_AUTHORIZED);
+    }
+
+    if (mlo_reply && !stats[NL80211_STA_INFO_SIGNAL] && stats[NL80211_STA_INFO_CHAIN_SIGNAL]) {
+        struct nlattr *chain_signal;
+        int rem_chain, signal_sum = 0, chain_count = 0;
+        nla_for_each_nested(chain_signal, stats[NL80211_STA_INFO_CHAIN_SIGNAL], rem_chain) {
+            if (nla_len(chain_signal) == (int)sizeof(uint8_t)) {
+                signal_sum += (int8_t)nla_get_u8(chain_signal);
+                chain_count++;
+            }
+        }
+        if (rem_chain == 0 && chain_count != 0) {
+            dev->cli_RSSI = signal_sum / chain_count;
+        }
+    }
+
+    ctx->state = STA_LINK_MATCHED;
     if (stats[NL80211_STA_INFO_RX_BYTES]) {
         dev->cli_BytesReceived = nla_get_u32(stats[NL80211_STA_INFO_RX_BYTES]);
     }
@@ -851,19 +1054,37 @@ static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
         }
     }
 
-    if (stats[NL80211_STA_INFO_STA_FLAGS]) {
-        sta_flags = nla_data(stats[NL80211_STA_INFO_STA_FLAGS]);
-        dev->cli_AuthenticationState = sta_flags->mask & (1 << NL80211_STA_FLAG_AUTHORIZED) &&
-            sta_flags->set & (1 << NL80211_STA_FLAG_AUTHORIZED);
-    }
-
     return NL_OK;
 }
 
-static int get_sta_stats(wifi_interface_info_t *interface, mac_address_t mac, wifi_associated_dev3_t *dev)
+/* Fill the stats of one station on this VAP. has_link_on_vap is set to false when the station is
+ * a Client MLD that has no affiliated link on this VAP; the caller must then drop the entry.
+ * Returns an error when the link membership of an MLD VAP could not be determined. */
+static int get_sta_stats(wifi_interface_info_t *interface, mac_address_t mac,
+    wifi_associated_dev3_t *dev, bool *has_link_on_vap)
 {
     int ret;
     struct nl_msg *msg = NULL;
+    sta_stats_ctx_t ctx = {
+        .dev = dev,
+        .requested_mac = mac,
+        .link_id = -1,
+        .state = STA_LINK_MATCHED,
+    };
+
+#if HOSTAPD_VERSION >= 211 && defined(CONFIG_IEEE80211BE) && defined(CONFIG_GENERIC_MLO)
+    if (wifi_hal_is_mld_enabled(interface)) {
+        int link_id = wifi_hal_get_mld_link_id(interface);
+        ctx.state = STA_LINK_UNKNOWN;
+        if (link_id != UNDEFINED_MLD_LINK_ID) {
+            if (link_id < 0 || link_id >= MAX_NUM_MLD_LINKS) {
+                wifi_hal_error_print("%s:%d Invalid MLD link ID %d\n", __func__, __LINE__, link_id);
+                return -1;
+            }
+            ctx.link_id = link_id;
+        }
+    }
+#endif /* HOSTAPD_VERSION >= 211 && CONFIG_IEEE80211BE && CONFIG_GENERIC_MLO */
 
     msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, NL80211_CMD_GET_STATION);
     if (msg == NULL) {
@@ -873,12 +1094,21 @@ static int get_sta_stats(wifi_interface_info_t *interface, mac_address_t mac, wi
 
     nla_put(msg, NL80211_ATTR_MAC, sizeof(mac_address_t), mac);
 
-    ret = nl80211_send_and_recv(msg, get_sta_stats_handler, dev, NULL, NULL);
-    if (ret < 0) {
+    ret = nl80211_send_and_recv(msg, get_sta_stats_handler, &ctx, NULL, NULL);
+    if (ret != 0) {
         wifi_hal_error_print("%s:%d Failed to execute NL command\n", __func__, __LINE__);
         return -1;
     }
 
+    /* Unknown membership could trigger a false steering disconnect, and zero counters would look
+     * like a counter reset; fail so the caller keeps its last sample */
+    if (ctx.state == STA_LINK_UNKNOWN) {
+        wifi_hal_dbg_print("%s:%d MLO link %d membership or counters unavailable\n", __func__,
+            __LINE__, ctx.link_id);
+        return -1;
+    }
+
+    *has_link_on_vap = (ctx.state == STA_LINK_MATCHED);
     return 0;
 }
 
@@ -887,6 +1117,8 @@ INT wifi_getApAssociatedDeviceDiagnosticResult3(INT apIndex,
 {
     int ret;
     unsigned int i;
+    unsigned int num_devs = 0;
+    bool has_link_on_vap;
     sta_list_t sta_list = {};
     wifi_interface_info_t *interface;
 
@@ -904,10 +1136,20 @@ INT wifi_getApAssociatedDeviceDiagnosticResult3(INT apIndex,
 
     *associated_dev_array = sta_list.num ?
         calloc(sta_list.num, sizeof(wifi_associated_dev3_t)) : NULL;
-    *output_array_size = sta_list.num;
+    if (sta_list.num != 0 && *associated_dev_array == NULL) {
+        wifi_hal_stats_error_print("%s:%d Failed to allocate associated device array\n", __func__,
+            __LINE__);
+        *output_array_size = 0;
+        ret = -1;
+        goto exit;
+    }
 
+    /* The station list of an MLD VAP can contain Client MLDs that are associated only on other
+     * links. Fill the next free slot and advance num_devs only for stations that have a link on
+     * this VAP, so the result holds no empty entries. */
     for (i = 0; i < sta_list.num; i++) {
-        ret = get_sta_stats(interface, sta_list.macs[i], &(*associated_dev_array)[i]);
+        ret = get_sta_stats(interface, sta_list.macs[i], &(*associated_dev_array)[num_devs],
+            &has_link_on_vap);
         if (ret < 0) {
             wifi_hal_stats_error_print("%s:%d Failed to get sta stats\n", __func__, __LINE__);
             free(*associated_dev_array);
@@ -915,7 +1157,18 @@ INT wifi_getApAssociatedDeviceDiagnosticResult3(INT apIndex,
             *output_array_size = 0;
             goto exit;
         }
+        if (has_link_on_vap) {
+            num_devs++;
+        } else {
+            /* Clear the partially filled slot so it is reused by the next station */
+            memset(&(*associated_dev_array)[num_devs], 0, sizeof(wifi_associated_dev3_t));
+        }
     }
+    if (num_devs == 0) {
+        free(*associated_dev_array);
+        *associated_dev_array = NULL;
+    }
+    *output_array_size = num_devs;
 
 exit:
     free(sta_list.macs);
