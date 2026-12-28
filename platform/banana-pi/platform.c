@@ -763,9 +763,62 @@ static void set_wifi_standard_from_rate(struct nlattr **rate, char *cli_Operatin
     }
 }
 
+typedef struct {
+    wifi_associated_dev3_t *dev;
+    /* MLD link of the queried VAP, negative when the VAP is not an MLD link */
+    int link_id;
+    /* Set when the STA is an MLD client that has no link on the queried VAP */
+    bool skip;
+} sta_stats_ctx_t;
+
+#if HOSTAPD_VERSION >= 211 && defined(CONFIG_IEEE80211BE)
+/* Makes the Client MLD's entry for the queried VAP's link the source of the STA's address and
+ * statistics, so that each link is reported with its own counters. */
+static void select_mld_link_stats(sta_stats_ctx_t *ctx, struct nlattr *mlo_links,
+    struct nlattr **stats, const struct nla_policy *policy)
+{
+    wifi_associated_dev3_t *dev = ctx->dev;
+    struct nlattr *link_nest;
+    int rem;
+
+    nla_for_each_nested(link_nest, mlo_links, rem) {
+        struct nlattr *link_tb[NL80211_ATTR_MAX + 1] = {};
+        struct nlattr *link_stats[NL80211_STA_INFO_MAX + 1] = {};
+
+        if (nla_parse(link_tb, NL80211_ATTR_MAX, nla_data(link_nest), nla_len(link_nest), NULL) ||
+            link_tb[NL80211_ATTR_MLO_LINK_ID] == NULL ||
+            nla_get_u8(link_tb[NL80211_ATTR_MLO_LINK_ID]) != ctx->link_id) {
+            continue;
+        }
+
+        /* The station address is the MLD address, the link address identifies the link's STA */
+        memcpy(dev->cli_MLDAddr, dev->cli_MACAddress, sizeof(mac_address_t));
+        dev->cli_MLDEnable = TRUE;
+        if (link_tb[NL80211_ATTR_MAC] != NULL &&
+            nla_len(link_tb[NL80211_ATTR_MAC]) >= (int)sizeof(mac_address_t)) {
+            memcpy(dev->cli_MACAddress, nla_data(link_tb[NL80211_ATTR_MAC]), sizeof(mac_address_t));
+        }
+
+        if (link_tb[NL80211_ATTR_STA_INFO] != NULL) {
+            nla_parse_nested(link_stats, NL80211_STA_INFO_MAX, link_tb[NL80211_ATTR_STA_INFO],
+                policy);
+        }
+        /* The authorization flags are not reported per link */
+        if (link_stats[NL80211_STA_INFO_STA_FLAGS] == NULL) {
+            link_stats[NL80211_STA_INFO_STA_FLAGS] = stats[NL80211_STA_INFO_STA_FLAGS];
+        }
+        memcpy(stats, link_stats, sizeof(link_stats));
+        return;
+    }
+
+    ctx->skip = true;
+}
+#endif /* HOSTAPD_VERSION >= 211 && CONFIG_IEEE80211BE */
+
 static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
 {
-    wifi_associated_dev3_t *dev = (wifi_associated_dev3_t *)arg;
+    sta_stats_ctx_t *ctx = (sta_stats_ctx_t *)arg;
+    wifi_associated_dev3_t *dev = ctx->dev;
     struct nlattr *tb[NL80211_ATTR_MAX + 1];
     struct nlattr *stats[NL80211_STA_INFO_MAX + 1];
     struct genlmsghdr *gnlh = nlmsg_data(nlmsg_hdr(msg));
@@ -809,6 +862,12 @@ static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
 	wifi_hal_error_print("%s:%d Failed to parse nested attributes\n", __func__, __LINE__);
         return NL_SKIP;
     }
+
+#if HOSTAPD_VERSION >= 211 && defined(CONFIG_IEEE80211BE)
+    if (ctx->link_id >= 0 && tb[NL80211_ATTR_MLO_LINKS] != NULL) {
+        select_mld_link_stats(ctx, tb[NL80211_ATTR_MLO_LINKS], stats, stats_policy);
+    }
+#endif /* HOSTAPD_VERSION >= 211 && CONFIG_IEEE80211BE */
 
     if (stats[NL80211_STA_INFO_RX_BYTES]) {
         dev->cli_BytesReceived = nla_get_u32(stats[NL80211_STA_INFO_RX_BYTES]);
@@ -866,10 +925,22 @@ static int get_sta_stats_handler(struct nl_msg *msg, void *arg)
     return NL_OK;
 }
 
-static int get_sta_stats(wifi_interface_info_t *interface, mac_address_t mac, wifi_associated_dev3_t *dev)
+static int get_sta_stats(wifi_interface_info_t *interface, mac_address_t mac,
+    wifi_associated_dev3_t *dev, bool *skip)
 {
     int ret;
     struct nl_msg *msg = NULL;
+    sta_stats_ctx_t ctx = { .dev = dev, .link_id = -1 };
+
+#if HOSTAPD_VERSION >= 211 && defined(CONFIG_IEEE80211BE)
+    if (wifi_hal_is_mld_enabled(interface)) {
+        int link_id = wifi_hal_get_mld_link_id(interface);
+
+        if (link_id >= 0 && link_id < MAX_NUM_MLD_LINKS) {
+            ctx.link_id = link_id;
+        }
+    }
+#endif /* HOSTAPD_VERSION >= 211 && CONFIG_IEEE80211BE */
 
     msg = nl80211_drv_cmd_msg(g_wifi_hal.nl80211_id, interface, 0, NL80211_CMD_GET_STATION);
     if (msg == NULL) {
@@ -879,12 +950,13 @@ static int get_sta_stats(wifi_interface_info_t *interface, mac_address_t mac, wi
 
     nla_put(msg, NL80211_ATTR_MAC, sizeof(mac_address_t), mac);
 
-    ret = nl80211_send_and_recv(msg, get_sta_stats_handler, dev, NULL, NULL);
+    ret = nl80211_send_and_recv(msg, get_sta_stats_handler, &ctx, NULL, NULL);
     if (ret < 0) {
         wifi_hal_error_print("%s:%d Failed to execute NL command\n", __func__, __LINE__);
         return -1;
     }
 
+    *skip = ctx.skip;
     return 0;
 }
 
@@ -910,10 +982,13 @@ INT wifi_getApAssociatedDeviceDiagnosticResult3(INT apIndex,
 
     *associated_dev_array = sta_list.num ?
         calloc(sta_list.num, sizeof(wifi_associated_dev3_t)) : NULL;
-    *output_array_size = sta_list.num;
+    *output_array_size = 0;
 
     for (i = 0; i < sta_list.num; i++) {
-        ret = get_sta_stats(interface, sta_list.macs[i], &(*associated_dev_array)[i]);
+        wifi_associated_dev3_t *dev = &(*associated_dev_array)[*output_array_size];
+        bool skip = false;
+
+        ret = get_sta_stats(interface, sta_list.macs[i], dev, &skip);
         if (ret < 0) {
             wifi_hal_stats_error_print("%s:%d Failed to get sta stats\n", __func__, __LINE__);
             free(*associated_dev_array);
@@ -921,6 +996,18 @@ INT wifi_getApAssociatedDeviceDiagnosticResult3(INT apIndex,
             *output_array_size = 0;
             goto exit;
         }
+
+        if (skip) {
+            /* Client MLD without a link on this VAP: reuse the slot for the next STA */
+            memset(dev, 0, sizeof(*dev));
+            continue;
+        }
+        (*output_array_size)++;
+    }
+
+    if (*output_array_size == 0) {
+        free(*associated_dev_array);
+        *associated_dev_array = NULL;
     }
 
 exit:
