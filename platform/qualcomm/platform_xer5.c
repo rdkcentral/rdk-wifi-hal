@@ -890,7 +890,7 @@ int platform_get_keypassphrase_default(char *password, int vap_index)
         qcacfg_nvram_get(param, password, WIFI_AP_MAX_PASSPHRASE_LEN);
         return 0;
     }
-    strcpy(password, value);
+    snprintf(password, WIFI_AP_MAX_PASSPHRASE_LEN, "%s", value);
 
     return 0;
 }
@@ -923,7 +923,7 @@ int platform_get_ssid_default(char *ssid, int vap_index)
         qcacfg_nvram_get(param, ssid, WIFI_AP_MAX_SSID_LEN);
         return 0;
     }
-    strcpy(ssid, value);
+    snprintf(ssid, WIFI_AP_MAX_SSID_LEN, "%s", value);
 
     return 0;
 }
@@ -1171,26 +1171,6 @@ int platform_get_channel_bandwidth(wifi_radio_index_t index,  wifi_channelBandwi
         return -1; 
     }
     
-    return 0;
-}
-
-int platform_update_radio_presence(void)
-{
-    unsigned int index = 0;
-    char cmd[DEFAULT_CMD_SIZE] = {0};
-    wifi_radio_info_t *radio = NULL;
-
-    wifi_hal_info_print("%s:%d: g_wifi_hal.num_radios %d\n", __func__, __LINE__, g_wifi_hal.num_radios);
-    for (index = 0; index < g_wifi_hal.num_radios; index++)
-    {
-        radio = get_radio_by_rdk_index(index);
-        snprintf(cmd, sizeof(cmd), "/sys/class/net/wifi%d",index);
-        if (!is_interface_exists(cmd)) {
-               radio->radio_presence = false;
-        }
-        wifi_hal_info_print("%s:%d: Index %d presence %d\n", __func__, __LINE__, index, radio->radio_presence);
-    }
-
     return 0;
 }
 
