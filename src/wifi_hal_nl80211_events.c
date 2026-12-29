@@ -188,7 +188,7 @@ static void nl80211_del_station_event(wifi_interface_info_t *interface, struct n
     if (interface->vap_info.vap_mode != wifi_vap_mode_ap || is_wifi_hal_vap_mesh_sta(interface->vap_info.vap_index)) {
 #if defined(BANANA_PI_PORT) && (HOSTAPD_VERSION >= 211)
         /* Skip station event delivery if the STA state machine was already torn down. */
-        if (interface->u.sta.wpa_sm != NULL) {
+        if (interface->u.sta.wpa_sm != NULL && interface->wpa_s.wpa != NULL) {
             supplicant_event(&interface->wpa_s, EVENT_DISASSOC, &event);
         }
 #endif /* BANANA_PI_PORT && HOSTAPD_VERSION >= 211 */
@@ -905,14 +905,21 @@ static void nl80211_sta_disconnected(wifi_interface_info_t *interface)
         callbacks->sta_conn_status_callback(vap->vap_index, &bss, &sta);
     }
 
+    /* Serialize the state checks, disconnect event and teardown with the
+     * supplicant reset in wifi_hal_createVAP and eloop timeout callbacks.
+     */
+    pthread_mutex_lock(&g_wifi_hal.hapd_lock);
 #if defined(CONFIG_WIFI_EMULATOR) || defined(BANANA_PI_PORT)
+    /* A pending auth timeout can outlive the STA state machine. */
     wpa_supplicant_cancel_auth_timeout(&interface->wpa_s);
-    interface->wpa_s.disconnected = 1;
+    if (interface->u.sta.wpa_sm != NULL && interface->wpa_s.wpa != NULL) {
+        interface->wpa_s.disconnected = 1;
 #if defined(BANANA_PI_PORT) && (HOSTAPD_VERSION >= 211)
-    supplicant_event(&interface->wpa_s, EVENT_DISASSOC, NULL);
+        supplicant_event(&interface->wpa_s, EVENT_DISASSOC, NULL);
 #else
-    wpa_supplicant_event_wpa(&interface->wpa_s, EVENT_DISASSOC, NULL);
+        wpa_supplicant_event_wpa(&interface->wpa_s, EVENT_DISASSOC, NULL);
 #endif // BANANA_PI_PORT
+    }
 #endif
     if (interface->u.sta.wpa_sm != NULL) {
         eapol_sm_deinit(interface->u.sta.wpa_sm->eapol);
@@ -920,7 +927,12 @@ static void nl80211_sta_disconnected(wifi_interface_info_t *interface)
 
         wpa_sm_deinit(interface->u.sta.wpa_sm);
         interface->u.sta.wpa_sm = NULL;
+#if defined(CONFIG_WIFI_EMULATOR) || defined(BANANA_PI_PORT)
+        interface->wpa_s.wpa = NULL;
+        interface->wpa_s.eapol = NULL;
+#endif
     }
+    pthread_mutex_unlock(&g_wifi_hal.hapd_lock);
 }
 
 static bool nl80211_sta_is_cleaned_up(wifi_interface_info_t *interface)
