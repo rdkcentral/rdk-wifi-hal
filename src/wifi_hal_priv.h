@@ -581,6 +581,10 @@ typedef struct wifi_interface_info_t {
     /* Scan support */
     enum scan_state_type_e scan_state;
     pthread_mutex_t scan_state_mutex;
+    /* Next scan keeps results for every SSID (set via wifi_hal_setScanAllSsids) */
+    bool scan_all_ssids;
+    /* The scan in progress keeps results for every SSID */
+    bool scan_all_ssids_active;
     struct uint_array_t scan_filter;
     hash_map_t *scan_info_map;
     hash_map_t *scan_info_ap_map[2];
@@ -963,6 +967,7 @@ INT wifi_hal_setRadioOperatingParameters(wifi_radio_index_t index, wifi_radio_op
 INT wifi_hal_createVAP(wifi_radio_index_t index, wifi_vap_info_map_t *map);
 INT wifi_hal_kickAssociatedDevice(INT ap_index, mac_address_t mac);
 INT wifi_hal_startScan(wifi_radio_index_t index, wifi_neighborScanMode_t scan_mode, INT dwell_time, UINT num, UINT *chan_list);
+INT wifi_hal_setScanAllSsids(wifi_radio_index_t index, bool enable);
 INT wifi_hal_disconnect(INT ap_index);
 INT wifi_hal_getRadioVapInfoMap(wifi_radio_index_t index, wifi_vap_info_map_t *map);
 INT wifi_hal_setApWpsButtonPush(INT apIndex);

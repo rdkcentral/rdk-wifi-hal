@@ -10632,7 +10632,11 @@ static int scan_results_handler(struct nl_msg *msg, void *arg)
     }
 
     if (interface->vap_info.vap_mode == wifi_vap_mode_sta) {
-        is_wildcard_ssid = strlen(get_vap_ssid(&interface->vap_info)) == 0;
+        pthread_mutex_lock(&interface->scan_state_mutex);
+        is_wildcard_ssid = interface->scan_all_ssids_active;
+        interface->scan_all_ssids_active = false;
+        pthread_mutex_unlock(&interface->scan_state_mutex);
+        is_wildcard_ssid = is_wildcard_ssid || strlen(get_vap_ssid(&interface->vap_info)) == 0;
 
         // STA mode: filter result (unless wildcard SSID)
         scan_info = hash_map_get_first(interface->scan_info_map);
